@@ -82,7 +82,7 @@ flowchart TD
 
 Use a JDK 21 installation for Maven and the online server (`JAVA_HOME` must point to it).
 The Docker build and runtime stages both use Temurin 21. All modules, including `proto`,
-`graph`, and `contrib`, compile with `--release 21`. Their consumers (SDK, example/init and
+`graph`, and `contrib`, compile with `--release 21`. Their consumers (SDK, openrec/init and
 data-processor) must use Java 21. Spring Boot's BOM is imported only by `server`.
 
 Application JSON uses Jackson 3; Jackson 2 remains an explicit dependency of the Elasticsearch
@@ -132,8 +132,8 @@ docker compose -f docker-compose.cluster.yml up -d --build --wait
 - Cluster publishes push mutations to Kafka, calls rank-engine, and expects clients to report real
   exposures.
 
-The complete initialization and acceptance flows live in `example/example_standalone` and
-`example/example_cluster`.
+The complete initialization and acceptance flows live in `openrec/standalone` and
+`openrec/cluster`.
 
 ### Recommendation readiness
 

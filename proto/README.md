@@ -144,6 +144,6 @@ An item recalled by several channels is emitted once while retaining all channel
 
 ## Compatibility
 
-Changes in this module can affect `sdk/java-client`, `example/init`, `example/web`, and serialized
+Changes in this module can affect `sdk/java-client`, `openrec/init`, `openrec/web`, and serialized
 Kafka or HTTP payloads. Preserve backward parsing where possible and verify those consumers for any
 field, enum, or envelope change.

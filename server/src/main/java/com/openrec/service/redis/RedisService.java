@@ -45,8 +45,8 @@ public class RedisService {
     }
 
     /**
-     * Members written by InitStandalone went through a JSON serializer, so they arrive quoted ("item_1"). Both
-     * overloads strip that, otherwise ids from different code paths do not compare equal — which silently defeated
+     * Members written by the bootstrap RedisEventTask went through a JSON serializer, so they arrive quoted ("item_1").
+     * Both overloads strip that, otherwise ids from different code paths do not compare equal — which silently defeated
      * exposure filtering for the i2i channel, whose ids came from the multi-key overload below while the filter set
      * came from this one.
      */
