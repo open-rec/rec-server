@@ -1,25 +1,21 @@
-# rec-server v0.1.0
+# rec-server v0.2.0
 
-Released: 2026-10-05
+Released: 2026-10-18
 
-Online recommendation service. First coordinated OpenRec source release.
+Part of the coordinated OpenRec v0.2.0 source release.
 
-## Features
+## Changes since v0.1.0
 
-- Independent item and user recommendation DAGs with typed node contracts, bounded execution, request deadlines, and per-node traces and metrics.
-- ItemCF, content, UserCF, embedding, query-vector, BM25, hot and new recall; configurable combination, filtering, ranking and PF4J operation rules.
-- Runtime graph validation, experiment routing, publication and rollback with snapshots for in-flight requests.
-- Redis ingestion in standalone; acknowledged, versioned Kafka mutations in cluster, including stable identities and deletion tombstones.
-- Recommendation warmup, `/ready` traffic admission, and debug recall diagnostics before filtering and final selection.
+- Unify recall inputs under requestTrigger and align item/user graph channels and Elasticsearch serving tables.
+- Add optional online title embedding search and configurable virtual-thread graph execution.
+- Improve graph controls, recommendation fallbacks and event deletion contracts.
 
 ## Installation and compatibility
 
-Requires Java 21. The `rec-graph`, `rec-proto`, `rec-contrib` and online server Maven artifacts are versioned `0.1.0` together. Build matching SDK and data-processor sources after installing these artifacts. The distribution updates jar paths and plugin loading accordingly.
+Requires Java 21. Maven artifacts and the PF4J plugin are versioned 0.2.0 together. Rebuild SDK and data-processor consumers with rec-proto 0.2.0. Custom nodes must migrate old trigger ports to requestTrigger. Standalone may bypass ranking; cluster uses rank-engine.
 
-Standalone can bypass ranking and emit synthetic exposures. Cluster expects real client exposures and rank-engine. `/health` is liveness; traffic admission uses `/ready`. Supply warmup samples for user and experiment routes beyond the default item graph.
+See the [distribution upgrade and rollback instructions](https://github.com/open-rec/openrec/blob/v0.2.0/RELEASE_NOTES.md) for the complete compatible component set and persisted configuration migrations.
 
-## Validation and known boundaries
+## Validation and publication
 
-See this repository's README for build/test commands and deployment requirements. The coordinated release's [validation record](https://github.com/open-rec/openrec/blob/v0.1.0/release/VALIDATION.md) distinguishes checks executed for this release from historical integration evidence.
-
-This initial release establishes a versioned source baseline. Source archives and checksums are published; external package registries and container registries are not populated by the source-release workflow. Upgrade the complete compatible distribution, retain data/checkpoints/artifacts, and preserve prior component refs for rollback.
+The [validation record](https://github.com/open-rec/openrec/blob/v0.2.0/release/VALIDATION.md) distinguishes release checks from maintainer-reported prior CI and integration results. GitHub Actions publishes source archives and SHA-256 checksums; Maven Central, PyPI and versioned container registries are not populated by this workflow.

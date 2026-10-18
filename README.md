@@ -1,6 +1,6 @@
 # rec-server
 
-[Release v0.1.0](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md)
+[Release v0.2.0](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/open-rec/rec-server/actions/workflows/ci.yml/badge.svg)](https://github.com/open-rec/rec-server/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
@@ -93,8 +93,8 @@ OpenAPI is available at `/v3/api-docs` and Swagger UI at `/swagger-ui.html`.
 ```shell
 mvn clean package -DskipTests
 mkdir -p server/plugins
-cp contrib/target/rec-contrib-0.1.0.jar server/plugins/
-(cd server && java -jar target/rec-server-0.1.0.jar \
+cp contrib/target/rec-contrib-0.2.0.jar server/plugins/
+(cd server && java -jar target/rec-server-0.2.0.jar \
   --spring.profiles.active=standalone)
 ```
 
@@ -106,14 +106,14 @@ under the server working directory:
 
 ```shell
 mkdir -p server/plugins
-cp contrib/target/rec-contrib-0.1.0.jar server/plugins/
+cp contrib/target/rec-contrib-0.2.0.jar server/plugins/
 ```
 
 Alternatively, set an explicit path:
 
 ```shell
 java -Dopenrec.operation.plugin=/path/to/rec-contrib.jar \
-  -jar server/target/rec-server-0.1.0.jar \
+  -jar server/target/rec-server-0.2.0.jar \
   --spring.profiles.active=standalone
 ```
 
