@@ -113,11 +113,26 @@ public class BootRuntimeCompatibilityTest {
         }
     }
 
+    @Test
+    public void previewRequiresAuthorizationAndRejectsUnknownOrOversizedTables() throws Exception {
+        String base = "/internal/serving-graph/recall/";
+        String token = "openrec-serving-graph-token-change-me";
+        assertEquals(401, get(base + "hot?scene=test&size=10").statusCode());
+        assertEquals(400, get(base + "arbitrary?scene=test&size=10", token).statusCode());
+        assertEquals(400, get(base + "new?scene=test&size=10001", token).statusCode());
+    }
+
     private HttpResponse<String> get(String path) throws Exception {
+        return get(path, null);
+    }
+
+    private HttpResponse<String> get(String path, String token) throws Exception {
         String url = "http://127.0.0.1:" + environment.getProperty("local.server.port") + path;
         try (HttpClient client = HttpClient.newHttpClient()) {
-            return client.send(HttpRequest.newBuilder(URI.create(url)).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).GET();
+            if (token != null)
+                builder.header("X-OpenRec-Token", token);
+            return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         }
     }
 }

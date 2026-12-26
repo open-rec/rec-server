@@ -200,6 +200,12 @@ Swagger UI: <http://localhost:13579/swagger-ui/index.html>
 
 ## Serving graph and recall
 
+The demo reads the current Elasticsearch hot and new tables through
+`GET /internal/serving-graph/recall/{channel}?scene=scene_0&size=20`.
+The channel must be `hot` or `new` and the size must be between 1 and 10000.
+Keep this endpoint private and supply the serving graph token in `X-OpenRec-Token`.
+This read does not rank the results or write exposures.
+
 Recall configuration separates graph identity, strategy identity, and storage routing:
 
 | Field | Meaning |

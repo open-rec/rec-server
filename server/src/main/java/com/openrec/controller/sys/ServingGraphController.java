@@ -1,5 +1,6 @@
 package com.openrec.controller.sys;
 
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,6 +10,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.openrec.proto.JsonRes;
+import com.openrec.proto.model.ScoreResult;
+import com.openrec.service.recall.RecallStore;
 import com.openrec.service.rec.ServingGraphService;
 import com.openrec.ab.AbExperimentService;
 import com.openrec.config.BlockingTaskExecutor;
@@ -30,6 +33,23 @@ public class ServingGraphController {
 
     @Value("${serving.graph.token:openrec-serving-graph-token-change-me}")
     private String token;
+
+    @Autowired
+    private RecallStore recallStore;
+
+    /** Read a single active table for the demo without executing ranking or recording impressions. */
+    @GetMapping("/recall/{channel}")
+    public Mono<JsonRes<List<ScoreResult>>> recall(
+        @RequestHeader(value = "X-OpenRec-Token", required = false) String requestToken,
+        @PathVariable("channel") String channel, @RequestParam("scene") String scene, @RequestParam("size") int size) {
+        authorize(requestToken);
+        if (scene.isBlank() || size < 1 || size > 10000 || !List.of("hot", "new").contains(channel)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid recall preview");
+        }
+        return blockingTaskExecutor
+            .submit(() -> new JsonRes<>("hot".equals(channel) ? recallStore.hot("hot", scene, size)
+                : recallStore.newest("new", scene, 0L, System.currentTimeMillis() / 1000L, size)));
+    }
 
     @PostMapping
     public Mono<JsonRes<Map<String, Object>>> publish(
