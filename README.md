@@ -1,15 +1,16 @@
-# rec-server
-
-[v0.2.1 release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md)
+# OpenRec Recommendation Server
 
 [![CI](https://github.com/open-rec/rec-server/actions/workflows/ci.yml/badge.svg)](https://github.com/open-rec/rec-server/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
 ![Spring Boot](https://img.shields.io/badge/Spring_Boot-4.1.1-6DB33F?logo=springboot&logoColor=white)
 ![Maven](https://img.shields.io/badge/build-Maven-C71A36?logo=apachemaven&logoColor=white)
 
-`rec-server` is OpenRec's online recommendation service. Item and user recommendation requests
-execute independent configurable DAGs that recall, filter, combine, rank, and post-process
-candidates before returning the requested entity type.
+Use `rec-server` to request item or user recommendations and send feedback to OpenRec.
+Each target has its own configurable serving graph. Follow a request through retrieval,
+filtering, merging, ranking and post-processing with [debug diagnostics](#serving-graph-and-recall).
+For client code, see the [Java, Go and Python SDKs](https://github.com/open-rec/sdk).
+
+[OpenRec quick start](https://github.com/open-rec/openrec#quick-start) · [Build and run](#build-and-run) · [Quick check](#quick-check) · [HTTP API](#api) · [v0.2.1 release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) · [Ask a question](https://github.com/open-rec/openrec/discussions/categories/q-a)
 
 - Java 21, Spring Boot 4.1.1, and WebFlux
 - Default port `13579`
