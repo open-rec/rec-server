@@ -58,6 +58,13 @@ public class PushKafkaServiceUnitTest {
         UserReq users = new UserReq();
         users.setData(Arrays.asList(u1, u2));
         Event e1 = new Event(), e2 = new Event();
+        for (Event event : Arrays.asList(e1, e2)) {
+            event.setUserId("u");
+            event.setItemId("i");
+            event.setScene("s");
+            event.setType("click");
+            event.setTime("123");
+        }
         EventReq events = new EventReq();
         events.setData(Arrays.asList(e1, e2));
         service.pushItem(items);

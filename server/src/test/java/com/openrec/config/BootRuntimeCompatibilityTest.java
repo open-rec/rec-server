@@ -72,6 +72,36 @@ public class BootRuntimeCompatibilityTest {
             post("/internal/recommendation-warmup", "[]", "openrec-serving-graph-token-change-me").statusCode());
     }
 
+    @MockitoBean
+    private com.openrec.service.redis.RedisService redis;
+
+    @MockitoBean
+    private com.openrec.service.kafka.KafkaService kafka;
+
+    @Test
+    public void invalidPushBatchesNeverReachStorage() throws Exception {
+        org.mockito.Mockito.clearInvocations(redis, kafka);
+        for (String kind : java.util.List.of("user", "item", "event")) {
+            String row = kind.equals("event")
+                ? "{\"userId\":\"u\",\"itemId\":\"x\",\"type\":\"click\",\"scene\":\"s\",\"time\":\"1\"}"
+                : "{\"id\":\"x\",\"pubTime\":\"1\",\"scene\":\"s\"}";
+            assertEquals(400,
+                post("/api/push/" + kind, "{\"body\":{\"cmd\":null,\"data\":[" + row + "]}}", null).statusCode());
+            assertEquals(400, post("/api/push/" + kind, "{\"body\":{\"data\":[" + row + ",null]}}", null).statusCode());
+        }
+        assertEquals(400,
+            post("/api/push/user", "{\"body\":{\"cmd\":2,\"data\":[{\"id\":\"u\"}]}}", null).statusCode());
+        assertEquals(400,
+            post("/api/push/user", "{\"body\":{\"cmd\":\"2\",\"data\":[{\"id\":\"u\"}]}}", null).statusCode());
+        org.mockito.Mockito.verifyNoInteractions(redis, kafka);
+        assertEquals(200, post("/api/push/user", "{\"body\":{\"data\":[{\"id\":\"u\"}]}}", null).statusCode());
+        if (environment.matchesProfiles("cluster"))
+            org.mockito.Mockito.verify(kafka).writeUser(
+                org.mockito.Mockito.eq(com.openrec.proto.biz.push.PushCmd.INSERT), org.mockito.Mockito.any());
+        else
+            org.mockito.Mockito.verify(redis).addKvs(org.mockito.Mockito.anyMap());
+    }
+
     private HttpResponse<String> post(String path, String body, String token) throws Exception {
         String url = "http://127.0.0.1:" + environment.getProperty("local.server.port") + path;
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).header("Content-Type", "application/json")
