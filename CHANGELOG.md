@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — release candidate, 2026-12-26
+
+- Reject explicit nulls, numeric commands and malformed batches before touching Redis or Kafka. Omitted commands still default to INSERT.
+- Sort user candidates by fused score before top-K truncation. Validate operation rules and resolve the legacy UserOperationRule name.
+- Preserve recall scores and null rankScore on failed or incomplete rank responses. A real zero remains a model score.
+
 ## 0.2.0 — 2026-10-18
 
 - Unify recall inputs under requestTrigger and align item/user graph channels and Elasticsearch serving tables.

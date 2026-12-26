@@ -1,21 +1,10 @@
-# rec-server v0.2.0
+# rec-server v0.2.1
 
-Released: 2026-10-18
+Source release candidate for OpenRec, prepared 2026-12-26.
 
-Part of the coordinated OpenRec v0.2.0 source release.
+- Reject explicit nulls, numeric commands and malformed batches before touching Redis or Kafka. Omitted commands still default to INSERT.
+- Sort user candidates by fused score before top-K truncation. Validate operation rules and resolve the legacy UserOperationRule name.
+- Preserve recall scores and null rankScore on failed or incomplete rank responses. A real zero remains a model score.
 
-## Changes since v0.1.0
-
-- Unify recall inputs under requestTrigger and align item/user graph channels and Elasticsearch serving tables.
-- Add optional online title embedding search and configurable virtual-thread graph execution.
-- Improve graph controls, recommendation fallbacks and event deletion contracts.
-
-## Installation and compatibility
-
-Requires Java 21. Maven artifacts and the PF4J plugin are versioned 0.2.0 together. Rebuild SDK and data-processor consumers with rec-proto 0.2.0. Custom nodes must migrate old trigger ports to requestTrigger. Standalone may bypass ranking; cluster uses rank-engine.
-
-See the [distribution upgrade and rollback instructions](https://github.com/open-rec/openrec/blob/v0.2.0/RELEASE_NOTES.md) for the complete compatible component set and persisted configuration migrations.
-
-## Validation and publication
-
-The [validation record](https://github.com/open-rec/openrec/blob/v0.2.0/release/VALIDATION.md) distinguishes release checks from maintainer-reported prior CI and integration results. GitHub Actions publishes source archives and SHA-256 checksums; Maven Central, PyPI and versioned container registries are not populated by this workflow.
+Use the matching commits in the OpenRec distribution manifest. For rollback restore the
+compatible v0.2.0 component set and its saved state. See [earlier changes](CHANGELOG.md).

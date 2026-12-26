@@ -16,7 +16,7 @@ import com.openrec.contrib.operation.OperationRule;
 public class OperationRuleManager {
 
     private static final String JAR_FILE = System.getProperty("openrec.operation.plugin",
-        System.getProperty("user.dir") + File.separator + "plugins/rec-contrib-0.2.0.jar");
+        System.getProperty("user.dir") + File.separator + "plugins/rec-contrib-0.2.1.jar");
     private static final String PLUGIN_ID = "contrib-plugins";
 
     private static PluginManager pluginManager;
@@ -40,7 +40,17 @@ public class OperationRuleManager {
     }
 
     public static OperationRule getOperationRuleByName(String name) {
-        return operationRuleMap.get(name);
+        OperationRule rule = operationRuleMap.get(name);
+        // Older persisted user graphs referenced this pass-through by a name never shipped in contrib.
+        if (rule == null && ("DefaultOperationRule".equals(name) || "UserOperationRule".equals(name)))
+            return new com.openrec.contrib.operation.impl.DefaultOperationRule();
+        if (rule == null && "WeightedChannelOperationRule".equals(name))
+            return new com.openrec.contrib.operation.impl.WeightedChannelOperationRule();
+        if (rule == null && "RandomInsertOperationRule".equals(name))
+            return new com.openrec.contrib.operation.impl.RandomInsertOperationRule();
+        if (rule == null && "SlidingWindowDiversityOperationRule".equals(name))
+            return new com.openrec.contrib.operation.impl.SlidingWindowDiversityOperationRule();
+        return rule;
     }
 
     public static void destroy() {

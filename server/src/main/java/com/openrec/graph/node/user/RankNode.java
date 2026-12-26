@@ -69,6 +69,8 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
                 candidate
                     .setScore(RankScoreFusion.calculate(candidate, rankScore, config.getContent().getScoreStrategy()));
             }
+            // List.sort is stable: preserve recall order for ties and leave fallback candidates untouched.
+            rankUsers.sort(java.util.Comparator.comparingDouble(ScoreResult::getScore).reversed());
         } catch (Exception error) {
             log.warn("user rank failed with exception: {}", ExceptionUtils.getStackTrace(error));
         }

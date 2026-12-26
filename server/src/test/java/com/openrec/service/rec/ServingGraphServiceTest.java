@@ -33,6 +33,13 @@ public class ServingGraphServiceTest {
     }
 
     @Test
+    public void rejectsUnknownOperationRuleBeforeActivation() {
+        String graph = JsonUtil.objToJson(RecTemplate.toGraphConfig()).replace("WeightedChannelOperationRule",
+            "UnknownOperationRule");
+        Assert.assertThrows(IllegalArgumentException.class, () -> service.activate(graph, "bad-operation"));
+    }
+
+    @Test
     public void onlyUpdatesExistingNodeConfigs() {
         GraphConfig current = recService.getGraphConfig();
         String nodeName = current.getNodes().get(0).getName();

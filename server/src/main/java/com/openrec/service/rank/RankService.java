@@ -80,7 +80,7 @@ public class RankService {
 
     @Data
     public static class RankItemScores {
-        private int code;
+        private Integer code;
         private String status;
         private String message;
         private Map<String, Double> data;
@@ -111,9 +111,17 @@ public class RankService {
         headers.setAccept(Lists.newArrayList(MediaType.APPLICATION_JSON));
         HttpEntity<RankUserItems> reqEntity = new HttpEntity<>(rUserItems, headers);
         RankItemScores rankItemScores = restTemplate.postForObject(scoreUrl, reqEntity, RankItemScores.class);
-        if (rankItemScores.getCode() == 0) {
-            return rankItemScores.getData();
+        if (rankItemScores == null || !Integer.valueOf(0).equals(rankItemScores.getCode())
+            || (rankItemScores.getStatus() != null && !"success".equals(rankItemScores.getStatus()))) {
+            throw new IllegalStateException(
+                "rank-engine failure, code=" + (rankItemScores == null ? "missing" : rankItemScores.getCode()));
         }
-        return Maps.newHashMap();
+        Map<String, Double> scores = rankItemScores.getData();
+        for (String id : candidateIds) {
+            Double score = scores == null ? null : scores.get(id);
+            if (score == null || !Double.isFinite(score))
+                throw new IllegalStateException("rank-engine returned an incomplete or non-finite score batch");
+        }
+        return scores;
     }
 }

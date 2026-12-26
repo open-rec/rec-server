@@ -8,6 +8,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.openrec.graph.GraphConfig;
+import com.openrec.graph.config.OperationConfig;
+import com.openrec.plugin.OperationRuleManager;
 import com.openrec.graph.RecTemplate;
 import com.openrec.graph.config.NodeConfig;
 import com.openrec.ab.AbExperimentService;
@@ -97,6 +99,12 @@ public class ServingGraphService {
     }
 
     private void validate(GraphConfig graph) {
+        for (NodeConfig<?> node : graph.getNodes()) {
+            if (node.getContent() instanceof OperationConfig rule
+                && OperationRuleManager.getOperationRuleByName(rule.getOperationName()) == null) {
+                throw new IllegalArgumentException("unknown operation rule: " + rule.getOperationName());
+            }
+        }
         abExperimentService.validate(graph);
     }
 

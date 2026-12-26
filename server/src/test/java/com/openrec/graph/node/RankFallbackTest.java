@@ -30,6 +30,40 @@ public class RankFallbackTest {
         verifyFallback(true);
     }
 
+    @Test
+    public void userCollectorUsesFusedOrderOnlyOnSuccessfulRank() throws Exception {
+        RankService service = mock(RankService.class);
+        assertEquals("a", topUser(service).getId());
+        when(service.isOpen()).thenReturn(true);
+        when(service.score(any(), anyList(), anyString(), any(), anyMap(), anyMap()))
+            .thenReturn(Map.of("a", 0d, "b", 1d)).thenReturn(Map.of("a", 0d, "b", 0d))
+            .thenThrow(new IllegalStateException("rank failed"));
+        assertEquals("b", topUser(service).getId());
+        assertEquals(Double.valueOf(0), topUser(service).getRankScore());
+        ScoreResult fallback = topUser(service);
+        assertEquals("a", fallback.getId());
+        assertNull(fallback.getRankScore());
+        assertEquals(1d, fallback.getScore(), 0d);
+    }
+
+    private ScoreResult topUser(RankService service) throws Exception {
+        GraphContext context = new GraphContext();
+        context.addParam("size", 1);
+        context.addParam("userId", "u");
+        context.addData("userCandidates", List.of(new ScoreResult("a", 1d), new ScoreResult("b", .5d)));
+        for (var config : com.openrec.graph.RecTemplate.toGraphConfig("user_graph.json").getNodes()) {
+            if (!List.of("rank", "operation", "collector").contains(config.getName()))
+                continue;
+            Node node = (Node)Class.forName(config.getClazz()).getConstructor(NodeConfig.class).newInstance(config);
+            if (node instanceof com.openrec.graph.node.user.RankNode)
+                ReflectionTestUtils.setField(node, "rankService", service);
+            context.importNodeData(node);
+            node.run(context);
+            context.exportNodeData(node);
+        }
+        return (ScoreResult)((List<?>)context.getResult()).get(0);
+    }
+
     private void verifyFallback(boolean user) throws Exception {
         NodeConfig<RankConfig> rankConfig = new NodeConfig<>();
         rankConfig.setName("rank");

@@ -167,7 +167,11 @@ public class ControllerAndServiceUnitTest {
         RankService.RankItemScores failure = new RankService.RankItemScores();
         failure.setCode(1);
         when(rest.postForObject(anyString(), any(), eq(RankService.RankItemScores.class))).thenReturn(failure);
-        assertTrue(service.score("u", Collections.singletonList("i")).isEmpty());
+        org.junit.Assert.assertThrows(IllegalStateException.class, () -> service.score("u", Arrays.asList("i")));
+        success.setData(Collections.singletonMap("i", 0d));
+        when(rest.postForObject(anyString(), any(), eq(RankService.RankItemScores.class))).thenReturn(success);
+        assertEquals(0d, service.score("u", Arrays.asList("i")).get("i"), 0d);
+        org.junit.Assert.assertThrows(IllegalStateException.class, () -> service.score("u", Arrays.asList("i", "j")));
 
         RankService.RankUserItems dto = new RankService.RankUserItems("u", Collections.singletonList("i"));
         assertEquals("u", dto.getUserId());

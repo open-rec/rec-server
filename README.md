@@ -1,6 +1,6 @@
 # rec-server
 
-[Release v0.2.0](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md)
+[v0.2.1 release candidate](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/open-rec/rec-server/actions/workflows/ci.yml/badge.svg)](https://github.com/open-rec/rec-server/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
@@ -93,8 +93,8 @@ OpenAPI is available at `/v3/api-docs` and Swagger UI at `/swagger-ui.html`.
 ```shell
 mvn clean package -DskipTests
 mkdir -p server/plugins
-cp contrib/target/rec-contrib-0.2.0.jar server/plugins/
-(cd server && java -jar target/rec-server-0.2.0.jar \
+cp contrib/target/rec-contrib-0.2.1.jar server/plugins/
+(cd server && java -jar target/rec-server-0.2.1.jar \
   --spring.profiles.active=standalone)
 ```
 
@@ -106,14 +106,14 @@ under the server working directory:
 
 ```shell
 mkdir -p server/plugins
-cp contrib/target/rec-contrib-0.2.0.jar server/plugins/
+cp contrib/target/rec-contrib-0.2.1.jar server/plugins/
 ```
 
 Alternatively, set an explicit path:
 
 ```shell
 java -Dopenrec.operation.plugin=/path/to/rec-contrib.jar \
-  -jar server/target/rec-server-0.2.0.jar \
+  -jar server/target/rec-server-0.2.1.jar \
   --spring.profiles.active=standalone
 ```
 
@@ -333,6 +333,11 @@ as exposed. It is disabled in cluster mode, where clients report `expose` events
 Requests and responses use `JsonReq<T>` and `JsonRes<T>`; see [`rec-proto`](proto) for the wire
 contract. Cluster push messages use a versioned mutation envelope with operation and event time.
 Deletes retain tombstones so cumulative offline readers do not resurrect stale entities.
+Omit `body.cmd` for INSERT or supply a named command (`INSERT`, `UPDATE`, `DELETE`).
+A null command, numeric ordinal, missing id, or null batch element returns HTTP 400 before
+any mutation. Cluster event deletion remains unsupported. A successful user rank now
+orders by descending fused score before the operation rule and top-K truncation.
+Business errors and incomplete model responses preserve recall scores and a null rankScore.
 
 ## Test
 
@@ -343,8 +348,8 @@ mvn -pl server -am -Dtest=RecallStoreUnitTest test
 ```
 
 Most tests are isolated units. Integration tests such as `EsServiceTest` and `RedisServiceTest`
-require their backing services. Tests that construct the default graph also require a loadable
-`rec-contrib` plugin because `OperationNode` resolves its configured rule from that jar.
+require their backing services. Built-in operation rules are available on the classpath.
+Additional operation rules must be loaded before activating graphs that reference them.
 
 See [`server`](server) for implementation conventions, [`graph`](graph) for node development, and
 [`contrib`](contrib) for operation-rule development.
@@ -355,7 +360,7 @@ is bounded by `push.kafka.ack-timeout-ms` (default 10000 ms) per message, with p
 wait bounded separately by `spring.kafka.producer.properties.max.block.ms` (default 10000 ms).
 A failed batch can have an acknowledged prefix; a timeout has an unknown delivery outcome.
 Clients must retain stable entity IDs and event IDs on retries. Batches are not atomic and the
-server does not silently retry an entire batch after a failure. Standalone Redis pushes are unchanged.
+server does not silently retry an entire batch after a failure. The same preflight validation also applies to standalone Redis pushes.
 
 ### Recall diagnostics for acceptance checks
 
