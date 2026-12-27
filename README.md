@@ -10,7 +10,7 @@ Each target has its own configurable serving graph. Follow a request through ret
 filtering, merging, ranking and post-processing with [debug diagnostics](#serving-graph-and-recall).
 For client code, see the [Java, Go and Python SDKs](https://github.com/open-rec/sdk).
 
-[OpenRec quick start](https://github.com/open-rec/openrec#quick-start) · [Build and run](#build-and-run) · [Quick check](#quick-check) · [HTTP API](#api) · [v0.2.1 release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) · [Ask a question](https://github.com/open-rec/openrec/discussions/categories/q-a)
+[OpenRec quick start](https://github.com/open-rec/openrec#quick-start) · [Build and run](#build-and-run) · [Quick check](#quick-check) · [HTTP API](#api) · [v0.2.2 release notes](RELEASE_NOTES.md) · [Changelog](CHANGELOG.md) · [Ask a question](https://github.com/open-rec/openrec/discussions/categories/q-a)
 
 - Java 21, Spring Boot 4.1.1, and WebFlux
 - Default port `13579`
@@ -94,8 +94,8 @@ OpenAPI is available at `/v3/api-docs` and Swagger UI at `/swagger-ui.html`.
 ```shell
 mvn clean package -DskipTests
 mkdir -p server/plugins
-cp contrib/target/rec-contrib-0.2.1.jar server/plugins/
-(cd server && java -jar target/rec-server-0.2.1.jar \
+cp contrib/target/rec-contrib-0.2.2.jar server/plugins/
+(cd server && java -jar target/rec-server-0.2.2.jar \
   --spring.profiles.active=standalone)
 ```
 
@@ -107,14 +107,14 @@ under the server working directory:
 
 ```shell
 mkdir -p server/plugins
-cp contrib/target/rec-contrib-0.2.1.jar server/plugins/
+cp contrib/target/rec-contrib-0.2.2.jar server/plugins/
 ```
 
 Alternatively, set an explicit path:
 
 ```shell
 java -Dopenrec.operation.plugin=/path/to/rec-contrib.jar \
-  -jar server/target/rec-server-0.2.1.jar \
+  -jar server/target/rec-server-0.2.2.jar \
   --spring.profiles.active=standalone
 ```
 

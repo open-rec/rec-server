@@ -1,12 +1,12 @@
-# rec-server v0.2.1
+# rec-server v0.2.2
 
-Released on 2026-12-26 as part of the OpenRec v0.2.1 source distribution.
+Part of the OpenRec v0.2.2 source distribution.
 
-- Reject explicit nulls, numeric commands and malformed batches before touching Redis or Kafka. Omitted commands still default to INSERT.
-- Sort user candidates by fused score before top-K truncation. Validate operation rules and resolve the legacy UserOperationRule name.
-- Preserve recall scores and null rankScore on failed or incomplete rank responses. A real zero remains a model score.
-- Serve authenticated previews of the active hot and new recall tables for the Web Demo.
+- Fetch Elasticsearch vector IDs from keyword doc values and decode Redis item batches directly.
+- Negotiate compact score requests with rank-engine while retaining full input for models that use per-candidate context.
+- Cancel completed graph timers promptly. Compose defaults to 20 blocking API threads with a 256-entry queue. Standalone accepts `OPENREC_STANDALONE_CPUSET` for the serving JVM.
+- Use JDK 21 and rebuild the server and matching operation plugin together. Custom vector indexes must expose the ID keyword through doc values.
 
-Use the commits in the [OpenRec v0.2.1 manifest](https://github.com/open-rec/openrec/blob/v0.2.1/release/openrec.json).
-To roll back, restore the compatible v0.2.0 component set and its saved state.
-See the [changelog](https://github.com/open-rec/rec-server/blob/v0.2.1/CHANGELOG.md).
+Use the [pinned component set](https://github.com/open-rec/openrec/blob/v0.2.2/release/openrec.json)
+and the [upgrade and rollback guide](https://github.com/open-rec/openrec/blob/v0.2.2/RELEASE_NOTES.md).
+See the [changelog](https://github.com/open-rec/rec-server/blob/v0.2.2/CHANGELOG.md).
