@@ -310,6 +310,12 @@ Common properties:
 | `serving.graph.user-file` | `user_graph.json` |
 | `recommend.deadline-ms` | `1000` |
 
+The Compose profiles default to 20 blocking API threads. Each recommendation fans
+out to concurrent searches and a large Redis MGET. The bounded queue absorbs bursts
+before those requests contend for the same pools. Tune `SERVER_BLOCKING_THREADS`
+for the host and measure queueing as part of client latency. The direct JVM default
+remains 32 threads. Both paths keep the existing 256-entry queue.
+
 The two Compose profiles set a 40 ms JVM GC pause target for the short online
 graph stages. Override `REC_SERVER_JAVA_TOOL_OPTIONS` to tune the JVM for your host.
 The target is a hint to the collector. Graph deadlines remain independent.
