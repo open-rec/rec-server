@@ -47,6 +47,14 @@ public class GraphExecutionSemanticsTest {
     }
 
     @Test
+    public void deadlineBeforeFirstSubmissionIsReported() {
+        GraphEngine engine = GraphEngine.getSessionGraphEngine();
+        engine.execGraph(GraphPlan.compile(graph(node("fast", SuccessfulNode.class, FailurePolicy.CONTINUE))), 0L);
+        assertEquals(NodeStatus.CANCELLED, engine.getNodeStatuses().get("fast"));
+        assertTrue(engine.getTrace().isDeadlineExceeded());
+    }
+
+    @Test
     public void requestDeadlineCancelsWorkAndRejectsLateOutput() throws Exception {
         GraphEngine engine = GraphEngine.getSessionGraphEngine();
         engine.execGraph(GraphPlan.compile(graph(node("slow", SlowExportNode.class, FailurePolicy.CONTINUE))), 25L);

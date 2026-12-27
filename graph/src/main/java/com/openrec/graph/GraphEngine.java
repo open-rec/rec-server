@@ -178,7 +178,7 @@ public class GraphEngine {
         } finally {
             for (NodeExecution execution : executions)
                 nodeStatuses.put(execution.node.getName(), execution.status());
-            trace = buildTrace(executions, graphStartedNanos);
+            trace = buildTrace(executions, graphStartedNanos, deadlineNanos);
             try {
                 traceObserver.onComplete(trace);
             } catch (RuntimeException observerError) {
@@ -285,9 +285,10 @@ public class GraphEngine {
         return trace;
     }
 
-    private GraphExecutionTrace buildTrace(NodeExecution[] executions, long graphStartedNanos) {
+    private GraphExecutionTrace buildTrace(NodeExecution[] executions, long graphStartedNanos, long deadlineNanos) {
         List<NodeExecutionTrace> nodes = new ArrayList<>(executions.length);
-        boolean deadlineExceeded = false;
+        // Expiration before submission or between waves cancels nodes with no armed deadline timer.
+        boolean deadlineExceeded = remainingMillis(deadlineNanos) == 0L;
         for (NodeExecution execution : executions) {
             nodes.add(execution.trace());
             deadlineExceeded |= execution.deadlineExceeded();
