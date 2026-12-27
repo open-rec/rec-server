@@ -7,10 +7,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -36,8 +35,16 @@ public class GraphEngine {
 
     private static final ExecutorService threadPool = GraphWorkerExecutor.create(System::getProperty, System::getenv);
 
-    private static final ScheduledExecutorService timeoutThreadPool = Executors.newSingleThreadScheduledExecutor(
+    private static final ScheduledThreadPoolExecutor timeoutThreadPool = new ScheduledThreadPoolExecutor(1,
         new ThreadFactoryBuilder().setNameFormat("graph-timeout-pool-%d").setDaemon(true).build());
+
+    static {
+        timeoutThreadPool.setRemoveOnCancelPolicy(true);
+    }
+
+    static int pendingTimeoutCount() {
+        return timeoutThreadPool.getQueue().size();
+    }
 
     private final GraphContext context = new GraphContext();
     private final Map<String, NodeStatus> nodeStatuses = new LinkedHashMap<>();
@@ -215,8 +222,7 @@ public class GraphEngine {
                         System.currentTimeMillis() - start);
                 }
             });
-            execution.setFuture(future);
-            timeoutThreadPool.schedule(execution::timeout, timeoutMillis, TimeUnit.MILLISECONDS);
+            execution.bindTask(future, timeoutMillis);
         } catch (RejectedExecutionException error) {
             execution.fail(error);
         }
@@ -322,6 +328,7 @@ public class GraphEngine {
         private NodeStatus status = NodeStatus.INIT;
         private Throwable error;
         private Future<?> future;
+        private Future<?> timer;
         private CountDownLatch latch;
         private long queuedNanos;
         private long startedNanos;
@@ -348,10 +355,13 @@ public class GraphEngine {
             node.start();
         }
 
-        private synchronized void setFuture(Future<?> value) {
+        private synchronized void bindTask(Future<?> value, long timeoutMillis) {
             future = value;
             if (status == NodeStatus.TIMED_OUT || status == NodeStatus.CANCELLED)
                 future.cancel(true);
+            // A fast node can finish before submit returns. Serialize arming with completion.
+            if (!terminal())
+                timer = timeoutThreadPool.schedule(this::timeout, timeoutMillis, TimeUnit.MILLISECONDS);
         }
 
         private synchronized void setRequestDeadline(boolean value) {
@@ -397,6 +407,11 @@ public class GraphEngine {
 
         private void complete(NodeStatus value, Throwable cause) {
             status = value;
+            // The scheduled callback otherwise keeps the node and its candidate lists alive.
+            if (timer != null) {
+                timer.cancel(false);
+                timer = null;
+            }
             error = cause;
             finishedNanos = System.nanoTime();
             node.complete(value);

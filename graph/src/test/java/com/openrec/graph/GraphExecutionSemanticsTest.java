@@ -19,6 +19,20 @@ import com.openrec.graph.tools.anno.Export;
 public class GraphExecutionSemanticsTest {
 
     @Test
+    public void finishedNodesReleaseTheirTimeoutsBeforeReturning() {
+        int before = GraphEngine.pendingTimeoutCount();
+        GraphPlan plan = GraphPlan.compile(graph(node("fast", SuccessfulNode.class, FailurePolicy.CONTINUE),
+            node("slow", SlowExportNode.class, FailurePolicy.CONTINUE),
+            node("failure", FailingNode.class, FailurePolicy.CONTINUE)));
+        GraphEngine engine = GraphEngine.getSessionGraphEngine();
+        engine.execGraph(plan, 60000L, 60000L);
+        assertEquals(NodeStatus.SUCCESS, engine.getNodeStatuses().get("fast"));
+        assertEquals(NodeStatus.SUCCESS, engine.getNodeStatuses().get("slow"));
+        assertEquals(NodeStatus.FAILED, engine.getNodeStatuses().get("failure"));
+        assertTrue(GraphEngine.pendingTimeoutCount() <= before);
+    }
+
+    @Test
     public void warmupBudgetDoesNotChangeSubsequentNormalExecution() {
         NodeConfig<Object> config = node("slow", SlowExportNode.class, FailurePolicy.CONTINUE);
         config.setTimeout(5);
