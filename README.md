@@ -319,6 +319,14 @@ remains 32 threads. Both paths keep the existing 256-entry queue.
 The two Compose profiles set a 40 ms JVM GC pause target for the short online
 graph stages. Override `REC_SERVER_JAVA_TOOL_OPTIONS` to tune the JVM for your host.
 The target is a hint to the collector. Graph deadlines remain independent.
+The Standalone Compose service accepts `OPENREC_STANDALONE_CPUSET` for CPU affinity.
+The distribution can select physical cores on one NUMA node for rec-server and
+Elasticsearch together. Direct Compose deployments leave CPU selection to Docker
+unless the variable is set. Cluster is unaffected.
+
+The graph scheduler cancels the timeout of each completed node immediately.
+This releases the timer's references to recall results and candidate lists
+without waiting for the node's full timeout to expire.
 
 Vector recall reads the `id` keyword via Elasticsearch doc values, as configured by
 the OpenRec index builders. Custom vector mappings must enable doc values on `id`.

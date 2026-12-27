@@ -6,6 +6,7 @@ services:
     container_name: rec-server
     hostname: rec-server
     restart: unless-stopped
+    cpuset: "${OPENREC_STANDALONE_CPUSET:-}"
     environment:
       JAVA_TOOL_OPTIONS: ${REC_SERVER_JAVA_TOOL_OPTIONS:--XX:MaxGCPauseMillis=40}
       SERVER_BLOCKING_THREADS: ${SERVER_BLOCKING_THREADS:-20}
