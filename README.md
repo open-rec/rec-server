@@ -449,3 +449,14 @@ scores remain available for inspection. In `WeightedChannelOperationRule`, set
 items, starting at the tail. Alternatives come from the first `diversifyPoolSize` items of
 the same channel (default 40). Selection rotates deterministically by user and only accepts
 a reduction in same-category pairs. The default is zero substitutions.
+
+For a rank-first alternative, choose `BalancedDiversityOperationRule` on the
+item DAG. It keeps the first result, scans the top `diversifyPoolSize` ranked
+candidates (at least the requested size) and prefers items that meet
+`repeatK` within `windowSize` for each configured dimension. When a category
+is scarce the rule fills from the remaining pool. It never relaxes upstream
+blacklist or eligibility filters. Setting `diversifySlots` to two shuffles the
+remaining pool deterministically per user for the final two positions, still
+respecting available category alternatives. Anonymous requests and zero
+slots keep score order subject to the window. Channel quotas do not apply.
+The default graph retains the weighted rule.

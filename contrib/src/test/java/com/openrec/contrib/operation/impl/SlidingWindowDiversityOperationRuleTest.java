@@ -73,6 +73,39 @@ public class SlidingWindowDiversityOperationRuleTest {
             ids(new SlidingWindowDiversityOperationRule().handle(context, input)));
     }
 
+    @Test
+    public void balancedFillsShortCatalogAndRespectsAvailableAlternatives() {
+        GraphContext context = context(4, 3, 1, "category");
+        context.addData("operationItemMap",
+            items(item("a1", "a", "x"), item("a2", "a", "x"), item("a3", "a", "x"), item("b", "b", "x")));
+        List<ScoreResult> input = scores("a1", "a2", "a3", "b");
+        assertEquals(Arrays.asList("a1", "b", "a2", "a3"),
+            ids(new BalancedDiversityOperationRule().handle(context, input)));
+        assertEquals(Arrays.asList("a1", "a2", "a3", "b"), ids(input));
+    }
+
+    @Test
+    public void balancedExploresOnlyTheTailAndKeepsTheFirstResult() {
+        GraphContext context = context(3, 0, 0);
+        OperationConfig operation = (OperationConfig)context.getConfig("operation").getContent();
+        operation.setDiversifySlots(1);
+        operation.setDiversifyPoolSize(5);
+        List<ScoreResult> input = scores("a", "b", "c", "d", "e", "f");
+        BalancedDiversityOperationRule rule = new BalancedDiversityOperationRule();
+        assertEquals(Arrays.asList("a", "b", "c"), ids(rule.handle(context, input)));
+        java.util.Set<String> tails = new java.util.HashSet<>();
+        for (int i = 0; i < 20; i++) {
+            context.addParam("userId", "user_" + i);
+            List<String> result = ids(rule.handle(context, input));
+            assertEquals(result, ids(rule.handle(context, input)));
+            assertEquals(Arrays.asList("a", "b"), result.subList(0, 2));
+            tails.add(result.get(2));
+        }
+        assertEquals(java.util.Set.of("c", "d", "e"), tails);
+        operation.setDiversifySlots(10);
+        assertEquals("a", ids(rule.handle(context, input)).get(0));
+    }
+
     private static GraphContext context(int size, int window, int repeat, String... dimensions) {
         OperationConfig operation = new OperationConfig();
         operation.setWindowSize(window);

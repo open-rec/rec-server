@@ -48,6 +48,8 @@ public class OperationRuleManager {
             return new com.openrec.contrib.operation.impl.WeightedChannelOperationRule();
         if (rule == null && "RandomInsertOperationRule".equals(name))
             return new com.openrec.contrib.operation.impl.RandomInsertOperationRule();
+        if (rule == null && "BalancedDiversityOperationRule".equals(name))
+            return new com.openrec.contrib.operation.impl.BalancedDiversityOperationRule();
         if (rule == null && "SlidingWindowDiversityOperationRule".equals(name))
             return new com.openrec.contrib.operation.impl.SlidingWindowDiversityOperationRule();
         return rule;
