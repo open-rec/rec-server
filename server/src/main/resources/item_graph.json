@@ -23,7 +23,7 @@
       "clazz": "com.openrec.graph.node.item.NewNode",
       "configClazz": "com.openrec.graph.config.NewConfig",
       "open": true,
-      "timeout": 50,
+      "timeout": 100,
       "content": {
         "size": 100,
         "tableName": "new",
@@ -157,7 +157,7 @@
       "clazz": "com.openrec.graph.node.item.CombineNode",
       "configClazz": "com.openrec.graph.config.CombineConfig",
       "open": true,
-      "timeout": 50,
+      "timeout": 150,
       "content": {
         "size": 3000,
         "checkExpireTime": false,
@@ -178,11 +178,12 @@
       "clazz": "com.openrec.graph.node.item.RankNode",
       "configClazz": "com.openrec.graph.config.RankConfig",
       "open": true,
-      "timeout": 200,
+      "timeout": 300,
       "content": {
         "size": 1000,
         "scoreStrategy": {
           "recallAggregation": "sum",
+          "recallNormalization": "none",
           "recallWeight": 0.2,
           "rankWeight": 0.9,
           "channels": [
@@ -238,6 +239,8 @@
       "timeout": 20,
       "content": {
         "operationName": "WeightedChannelOperationRule",
+        "diversifySlots": 0,
+        "diversifyPoolSize": 40,
         "windowSize": 5,
         "repeatK": 2,
         "diversityDimensions": [

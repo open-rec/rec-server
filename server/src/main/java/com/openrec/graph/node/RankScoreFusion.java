@@ -2,6 +2,8 @@ package com.openrec.graph.node;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.HashMap;
+import java.util.DoubleSummaryStatistics;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,7 +29,31 @@ public final class RankScoreFusion {
         if (strategy == null) {
             return item.getRecallScore() + rankScore;
         }
-        double recallFusionScore = aggregate(item, strategy);
+        return calculate(item, rankScore, strategy, Map.of());
+    }
+
+    public static void apply(List<ScoreResult> candidates, Map<String, Double> scores,
+        RankScoreStrategyConfig strategy) {
+        Map<String, DoubleSummaryStatistics> ranges = new HashMap<>();
+        if (strategy != null && "minmax".equals(strategy.getRecallNormalization())) {
+            for (ScoreResult candidate : candidates) {
+                if (candidate.getRecallScores() != null) {
+                    candidate.getRecallScores().forEach((channel, value) -> ranges
+                        .computeIfAbsent(channel, key -> new DoubleSummaryStatistics()).accept(value));
+                }
+            }
+        }
+        for (ScoreResult candidate : candidates) {
+            double rank = scores.get(candidate.getId());
+            candidate.setRankScore(rank);
+            candidate.setScore(
+                strategy == null ? candidate.getRecallScore() + rank : calculate(candidate, rank, strategy, ranges));
+        }
+    }
+
+    private static double calculate(ScoreResult item, double rankScore, RankScoreStrategyConfig strategy,
+        Map<String, DoubleSummaryStatistics> ranges) {
+        double recallFusionScore = aggregate(item, strategy, ranges);
         item.setRecallFusionScore(recallFusionScore);
         return recallFusionScore * strategy.getRecallWeight() + rankScore * strategy.getRankWeight();
     }
@@ -35,6 +61,9 @@ public final class RankScoreFusion {
     public static void validate(RankScoreStrategyConfig strategy) {
         if (strategy == null) {
             return;
+        }
+        if (!"none".equals(strategy.getRecallNormalization()) && !"minmax".equals(strategy.getRecallNormalization())) {
+            throw new IllegalArgumentException("unsupported recallNormalization: " + strategy.getRecallNormalization());
         }
         String aggregation = normalizedAggregation(strategy);
         if (!"first".equals(aggregation) && !"max".equals(aggregation) && !"sum".equals(aggregation)) {
@@ -57,7 +86,8 @@ public final class RankScoreFusion {
         }
     }
 
-    private static double aggregate(ScoreResult item, RankScoreStrategyConfig strategy) {
+    private static double aggregate(ScoreResult item, RankScoreStrategyConfig strategy,
+        Map<String, DoubleSummaryStatistics> ranges) {
         Map<String, Double> scores = item.getRecallScores();
         if (scores == null || scores.isEmpty()) {
             return item.getRecallScore();
@@ -68,7 +98,14 @@ public final class RankScoreFusion {
             if (!scores.containsKey(channel.getName())) {
                 continue;
             }
-            double channelValue = scores.get(channel.getName()) * channel.getWeight();
+            double value = scores.get(channel.getName());
+            DoubleSummaryStatistics range = ranges.get(channel.getName());
+            if (range != null) {
+                // Constant channels have no ordering signal, including singleton matches.
+                double span = range.getMax() - range.getMin();
+                value = span > 0 ? (value - range.getMin()) / span : 0d;
+            }
+            double channelValue = value * channel.getWeight();
             if ("first".equals(aggregation)) {
                 return channelValue;
             }

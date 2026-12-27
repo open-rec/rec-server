@@ -3,6 +3,7 @@ package com.openrec.graph.node;
 import static org.junit.Assert.assertEquals;
 
 import java.util.Arrays;
+import java.util.Map;
 
 import org.junit.Test;
 
@@ -11,6 +12,30 @@ import com.openrec.graph.config.RankScoreStrategyConfig;
 import com.openrec.proto.model.ScoreResult;
 
 public class RankScoreFusionTest {
+
+    @Test
+    public void scalesEachChannelWithinRequestWithoutChangingRawAttribution() {
+        ScoreResult a = new ScoreResult("a", 1);
+        ScoreResult b = new ScoreResult("b", 1);
+        a.addRecallScore("hot", 1_000d);
+        b.addRecallScore("hot", 500d);
+        a.addRecallScore("new", 5d);
+        RankScoreStrategyConfig config = strategy("sum", 0.1, 0.9, channel("hot", 2), channel("new", 1));
+        config.setRecallNormalization("minmax");
+        RankScoreFusion.validate(config);
+        RankScoreFusion.apply(Arrays.asList(a, b), Map.of("a", 0d, "b", 1d), config);
+        assertEquals(.2, a.getScore(), .000001);
+        assertEquals(.9, b.getScore(), .000001);
+        assertEquals(1_000d, a.getRecallScores().get("hot"), 0);
+        assertEquals(0d, a.getRankScore(), 0);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsUnknownNormalization() {
+        RankScoreStrategyConfig strategy = new RankScoreStrategyConfig();
+        strategy.setRecallNormalization("typo");
+        RankScoreFusion.validate(strategy);
+    }
 
     @Test
     public void firstUsesConfiguredChannelOrderAndWeights() {

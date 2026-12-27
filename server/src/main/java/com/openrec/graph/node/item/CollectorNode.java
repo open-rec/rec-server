@@ -1,5 +1,6 @@
 package com.openrec.graph.node.item;
 
+import com.openrec.util.TimeUtil;
 import com.openrec.graph.node.*;
 
 import static com.openrec.graph.RecParams.*;
@@ -59,7 +60,7 @@ public class CollectorNode extends AbstractCollectorNode {
     protected void afterCollect(GraphContext context, List<ScoreResult> finalItems) {
         // Keep this capability deploy-time configurable: standalone enables it, while cluster
         // clients report impressions that were actually rendered through the Push API.
-        if (!context.isWarmup()
+        if (TimeUtil.replayEpochSeconds() == 0 && !context.isWarmup()
             && (environment == null || environment.getProperty("collector.fake-expose.enabled", Boolean.class, true))) {
             writeFakeExpose(context, finalItems);
         }

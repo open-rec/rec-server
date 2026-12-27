@@ -429,3 +429,23 @@ Cluster query-text embedding is disabled by default (`EMBEDDING_ENABLED=false`),
 so GitHub CI does not need GPU hardware, vLLM, or Qwen weights. Local GPU deployments
 can enable it with `EMBEDDING_ENABLED=true` after configuring the inference endpoint
 and matching title-vector index. BM25 text search remains available without inference.
+
+### Offline replay and item DAG experiments
+
+For an isolated evaluation process, set `OPENREC_REPLAY_EPOCH_SECONDS` to the split cutoff
+in Unix seconds before starting the service and loading data. The readiness endpoint reports
+`replayEpochSeconds` (zero for live serving). This fixes event windows, expiration, rank request
+time and the New arrivals preview, and disables the collector's simulated exposures.
+Request deadlines and node timeouts still use real elapsed time. Keep the service isolated
+from writers. An unavailable recall channel can be skipped, while a missing filter, missing
+blacklist or loss of every recall channel still fails the merge. A rank error retains the
+full pre-rank candidate set and leaves rank scores absent.
+
+The graph editor accepts `rank.content.scoreStrategy.recallNormalization` as `none` (default)
+or `minmax`. The latter rescales each channel across the request's rank candidates before
+applying channel weights and aggregation. A constant channel contributes zero. Raw recall
+scores remain available for inspection. In `WeightedChannelOperationRule`, set
+`operation.content.diversifySlots` above zero to replace up to that many repeated-category
+items, starting at the tail. Alternatives come from the first `diversifyPoolSize` items of
+the same channel (default 40). Selection rotates deterministically by user and only accepts
+a reduction in same-category pairs. The default is zero substitutions.

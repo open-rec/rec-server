@@ -15,6 +15,7 @@ import com.openrec.graph.GraphContext;
 import com.openrec.graph.config.NodeConfig;
 import com.openrec.graph.config.OperationConfig;
 import com.openrec.proto.model.ScoreResult;
+import com.openrec.proto.model.Item;
 
 public class ChannelOperationRuleTest {
 
@@ -80,6 +81,32 @@ public class ChannelOperationRuleTest {
         assertEquals(1, count(result, "hot"));
         assertEquals(1, count(result, "new"));
         assertTrue(result.indexOf(find(result, "hot")) != 8 || result.indexOf(find(result, "new")) != 9);
+    }
+
+    @Test
+    public void diversifyReplacesOnlyDuplicateCategoriesWithinTheSameQuota() {
+        GraphContext context = context(3, ratios("hot", 2d, "new", 1d), null);
+        context.addParam("userId", "u");
+        List<ScoreResult> input = new ArrayList<>();
+        add(input, "hot", 4, .8);
+        add(input, "new", 1, 1);
+        Map<String, Item> items = new LinkedHashMap<>();
+        for (ScoreResult row : input) {
+            Item item = new Item();
+            item.setCategory(row.getId().equals("hot-2") ? "b" : "a");
+            items.put(row.getId(), item);
+        }
+        context.addData("operationItemMap", items);
+        WeightedChannelOperationRule rule = new WeightedChannelOperationRule();
+        assertEquals("hot-1", rule.handle(context, input).get(2).getId());
+        OperationConfig config = ChannelMixSupport.config(context);
+        config.setDiversifySlots(1);
+        config.setDiversifyPoolSize(2);
+        assertEquals("hot-1", rule.handle(context, input).get(2).getId());
+        config.setDiversifyPoolSize(4);
+        List<ScoreResult> selected = rule.handle(context, input);
+        assertEquals(List.of("new-0", "hot-0", "hot-2"), selected.stream().map(ScoreResult::getId).toList());
+        assertEquals(selected, rule.handle(context, input));
     }
 
     private static GraphContext context(int size, Map<String, Double> ratios, Map<String, Double> randomRatios) {

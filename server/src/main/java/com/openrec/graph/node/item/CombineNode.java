@@ -49,16 +49,16 @@ public class CombineNode extends AbstractCombineNode {
     @Autowired
     private RedisService redisService;
 
-    @Import("i2iItems")
+    @Import(value = "i2iItems", required = false)
     private List<ScoreResult> i2iItems;
 
-    @Import("embeddingItems")
+    @Import(value = "embeddingItems", required = false)
     private List<ScoreResult> embeddingItems;
 
-    @Import("newItems")
+    @Import(value = "newItems", required = false)
     private List<ScoreResult> newItems;
 
-    @Import("hotItems")
+    @Import(value = "hotItems", required = false)
     private List<ScoreResult> hotItems;
 
     @Import("filterItemSet")
@@ -101,6 +101,14 @@ public class CombineNode extends AbstractCombineNode {
         fallback.put(CHANNEL_EMBEDDING, embeddingItems);
         fallback.put(CHANNEL_HOT, hotItems);
         fallback.put(CHANNEL_NEW, newItems);
+        // A timed-out recall publishes no result. Empty lists still count as successful responses.
+        List<String> channels = config.getContent().getRecallTypes();
+        boolean available =
+            channels == null || channels.isEmpty() ? fallback.values().stream().anyMatch(Objects::nonNull)
+                : channels.stream().anyMatch(name -> context.getData(AbstractRecallNode.CHANNEL_PREFIX + name) != null);
+        if (!available) {
+            throw new IllegalStateException("no recall channel completed");
+        }
         MergeResult merged = mergeChannels(context, fallback, filterItemSet, blackItemSet, triggerItemSet);
         Map<String, ScoreResult> candidates = merged.candidates();
         int unavailable = 0;

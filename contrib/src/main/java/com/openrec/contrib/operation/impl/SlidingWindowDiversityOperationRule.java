@@ -149,7 +149,7 @@ public class SlidingWindowDiversityOperationRule implements OperationRule {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Item> itemMap(GraphContext context) {
+    static Map<String, Item> itemMap(GraphContext context) {
         Object value = context.getData("operationItemMap");
         return value instanceof Map ? (Map<String, Item>)value : Collections.emptyMap();
     }

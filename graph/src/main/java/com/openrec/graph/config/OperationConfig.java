@@ -15,6 +15,12 @@ public class OperationConfig {
     /** Target distribution used by WeightedChannelOperationRule. */
     private Map<String, Double> channelRatios = new LinkedHashMap<>();
 
+    /** Maximum category substitutions within channel quotas, disabled by default. */
+    private int diversifySlots;
+
+    /** Only consider this many leading candidates in each channel. */
+    private int diversifyPoolSize = 40;
+
     /** Guaranteed minimum distribution used by RandomInsertOperationRule. */
     private Map<String, Double> randomInsertRatios = new LinkedHashMap<>();
 

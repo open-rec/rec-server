@@ -1,5 +1,6 @@
 package com.openrec.graph.node.item;
 
+import com.openrec.util.TimeUtil;
 import com.openrec.graph.node.*;
 
 import static com.openrec.graph.RecParams.USER_ID;
@@ -51,7 +52,6 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
     @Override
     public void run(GraphContext context) {
         int size = config.getContent().getSize();
-        int timeout = config.getTimeout();
         boolean open = config.isOpen();
 
         if (!open || !rankService.isOpen()) {
@@ -77,7 +77,7 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
             Map<String, Object> requestContext = new HashMap<>();
             requestContext.put("scene", context.getParams().getValueToString("scene"));
             requestContext.put("device_id", context.getParams().getValueToString("deviceId"));
-            requestContext.put("request_time", System.currentTimeMillis() / 1000L);
+            requestContext.put("request_time", TimeUtil.nowSecs());
             Map<String, Map<String, Object>> candidateContexts = new LinkedHashMap<>();
             for (int position = 0; position < rankItems.size(); position++) {
                 ScoreResult candidate = rankItems.get(position);
@@ -91,14 +91,9 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
             }
             Map<String, Double> rankResult = rankService.score(userId, itemIds, "item",
                 context.getParams().getValueToString("sessionId"), requestContext, candidateContexts);
-            for (ScoreResult itemScore : rankItems) {
-                double rankScore = rankResult.getOrDefault(itemScore.getId(), 0d);
-                itemScore.setRankScore(rankScore);
-                itemScore
-                    .setScore(RankScoreFusion.calculate(itemScore, rankScore, config.getContent().getScoreStrategy()));
-            }
+            RankScoreFusion.apply(rankItems, rankResult, config.getContent().getScoreStrategy());
         } catch (Exception e) {
-            // rankScore stays null on purpose: ranking did not happen, which differs from scoring 0
+            rankItems = combineItems;
             log.warn("rank score failed with exception: {}", ExceptionUtils.getStackTrace(e));
         }
         log.info("{} with result size:{}", getName(), rankItems.size());

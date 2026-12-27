@@ -1,5 +1,6 @@
 package com.openrec.controller.sys;
 
+import com.openrec.util.TimeUtil;
 import java.util.List;
 import java.util.Map;
 
@@ -46,9 +47,8 @@ public class ServingGraphController {
         if (scene.isBlank() || size < 1 || size > 10000 || !List.of("hot", "new").contains(channel)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid recall preview");
         }
-        return blockingTaskExecutor
-            .submit(() -> new JsonRes<>("hot".equals(channel) ? recallStore.hot("hot", scene, size)
-                : recallStore.newest("new", scene, 0L, System.currentTimeMillis() / 1000L, size)));
+        return blockingTaskExecutor.submit(() -> new JsonRes<>("hot".equals(channel)
+            ? recallStore.hot("hot", scene, size) : recallStore.newest("new", scene, 0L, TimeUtil.nowSecs(), size)));
     }
 
     @PostMapping

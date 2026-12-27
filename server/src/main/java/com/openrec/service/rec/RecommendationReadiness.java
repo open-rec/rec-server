@@ -1,5 +1,6 @@
 package com.openrec.service.rec;
 
+import com.openrec.util.TimeUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -141,7 +142,8 @@ public class RecommendationReadiness {
     public Map<String, Object> status() {
         return Map.of("ready", isReady(), "state", "READY".equals(state) && !isReady() ? "STALE" : state, "attempts",
             attempts, "consecutiveSuccesses", consecutiveSuccesses, "requiredSuccesses", requiredSuccesses, "lastError",
-            lastError, "warmedRoutes", new ArrayList<>(readyGraphs.keySet()));
+            lastError, "replayEpochSeconds", TimeUtil.replayEpochSeconds(), "warmedRoutes",
+            new ArrayList<>(readyGraphs.keySet()));
     }
 
     synchronized void tick() {

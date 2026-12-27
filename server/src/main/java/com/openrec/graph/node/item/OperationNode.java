@@ -33,6 +33,9 @@ public class OperationNode extends AbstractSyncNode<OperationConfig> {
 
     public OperationNode(NodeConfig nodeConfig) {
         super(nodeConfig);
+        if (config.getContent().getDiversifySlots() < 0 || config.getContent().getDiversifyPoolSize() <= 0) {
+            throw new IllegalArgumentException("diversifySlots must be non-negative and diversifyPoolSize positive");
+        }
         this.operationItems = Lists.newArrayList();
         this.operationRule = OperationRuleManager.getOperationRuleByName(config.getContent().getOperationName());
         if (this.operationRule == null) {

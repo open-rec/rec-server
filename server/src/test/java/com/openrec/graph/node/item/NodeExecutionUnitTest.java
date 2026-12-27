@@ -362,7 +362,7 @@ public class NodeExecutionUnitTest {
         ReflectionTestUtils.setField(node, "combineItems", recalled);
         ReflectionTestUtils.setField(node, "userFeatureMap", Collections.singletonMap("userId", "u"));
         when(rank.score(eq("u"), eq(Arrays.asList("a", "b")), eq("item"), anyString(), anyMap(), anyMap()))
-            .thenReturn(Collections.singletonMap("a", 5d));
+            .thenReturn(Map.of("a", 5d, "b", 0d));
         GraphContext context = new GraphContext();
         node.run(context);
         context.exportNodeData(node);
@@ -374,11 +374,12 @@ public class NodeExecutionUnitTest {
 
         RankNode failing = new RankNode(config("rank", content, true));
         ReflectionTestUtils.setField(failing, "rankService", rank);
-        ReflectionTestUtils.setField(failing, "combineItems", Collections.singletonList(new ScoreResult("x", 1)));
+        ReflectionTestUtils.setField(failing, "combineItems", recalled);
         ReflectionTestUtils.setField(failing, "userFeatureMap", Collections.singletonMap("userId", "u"));
-        when(rank.score(eq("u"), eq(Collections.singletonList("x")), eq("item"), anyString(), anyMap(), anyMap()))
+        when(rank.score(eq("u"), eq(Arrays.asList("a", "b")), eq("item"), anyString(), anyMap(), anyMap()))
             .thenThrow(new RuntimeException("down"));
         failing.run(context);
+        assertSame(recalled, ReflectionTestUtils.getField(failing, "rankItems"));
 
         RankNode serviceClosed = new RankNode(config("rank", content, true));
         RankService closedRank = mock(RankService.class);
@@ -567,6 +568,26 @@ public class NodeExecutionUnitTest {
         assertEquals(new HashSet<>(Arrays.asList("global-id", "item-1")), context.getData("blackItemSet"));
         assertEquals(Collections.singleton("sports"), context.getData("blackCategorySet"));
         assertEquals(Collections.singleton("nba"), context.getData("blackTagSet"));
+    }
+
+    @Test
+    public void missingChannelStillRequiresFiltersAndAnotherCompletedRecall() {
+        com.openrec.graph.config.CombineConfig content = new com.openrec.graph.config.CombineConfig();
+        content.setRecallTypes(List.of("new", "hot"));
+        CombineNode node = new CombineNode(config("combine", content, true));
+        GraphContext context = new GraphContext();
+        context.addData(RequestTrigger.KEY, RequestTrigger.fromParams(context));
+        context.addData("filterItemSet", Collections.emptySet());
+        context.addData("blackCategorySet", Collections.emptySet());
+        context.addData("blackTagSet", Collections.emptySet());
+        org.junit.Assert.assertThrows(IllegalStateException.class, () -> context.importNodeData(node));
+        context.addData("blackItemSet", Collections.singleton("blocked"));
+        context.importNodeData(node);
+        org.junit.Assert.assertThrows(IllegalStateException.class, () -> node.run(context));
+        context.addData("recall:hot", List.of(new ScoreResult("blocked", 1)));
+        node.run(context);
+        context.exportNodeData(node);
+        assertEquals(Collections.emptyList(), context.getData("combineItems"));
     }
 
     @Test

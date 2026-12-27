@@ -1,5 +1,6 @@
 package com.openrec.graph.node.user;
 
+import com.openrec.util.TimeUtil;
 import static com.openrec.graph.RecParams.USER_ID;
 
 import java.util.List;
@@ -59,19 +60,15 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
         try {
             Map<String, Object> requestContext = new HashMap<>();
             requestContext.put("scene", context.getParams().getValueToString("scene"));
-            requestContext.put("request_time", System.currentTimeMillis() / 1000L);
+            requestContext.put("request_time", TimeUtil.nowSecs());
             Map<String, Double> scores =
                 rankService.score(userId, ids, "user", context.getParams().getValueToString("sessionId"),
                     requestContext, new HashMap<String, Map<String, Object>>());
-            for (ScoreResult candidate : rankUsers) {
-                double rankScore = scores.getOrDefault(candidate.getId(), 0d);
-                candidate.setRankScore(rankScore);
-                candidate
-                    .setScore(RankScoreFusion.calculate(candidate, rankScore, config.getContent().getScoreStrategy()));
-            }
+            RankScoreFusion.apply(rankUsers, scores, config.getContent().getScoreStrategy());
             // List.sort is stable: preserve recall order for ties and leave fallback candidates untouched.
             rankUsers.sort(java.util.Comparator.comparingDouble(ScoreResult::getScore).reversed());
         } catch (Exception error) {
+            rankUsers = userCandidates;
             log.warn("user rank failed with exception: {}", ExceptionUtils.getStackTrace(error));
         }
     }
