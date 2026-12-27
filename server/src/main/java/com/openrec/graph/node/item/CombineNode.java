@@ -13,7 +13,6 @@ import java.util.stream.Collectors;
 
 import com.google.common.collect.Lists;
 
-import tools.jackson.databind.ObjectMapper;
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.RequestTrigger;
 import com.openrec.graph.config.NodeConfig;
@@ -49,8 +48,6 @@ public class CombineNode extends AbstractCombineNode {
 
     @Autowired
     private RedisService redisService;
-    @Autowired
-    private ObjectMapper objectMapper;
 
     @Import("i2iItems")
     private List<ScoreResult> i2iItems;
@@ -115,8 +112,8 @@ public class CombineNode extends AbstractCombineNode {
             return;
         }
         List<String> itemKeys =
-            candidateList.stream().map(item -> String.format("item:{%s}", item.getId())).collect(Collectors.toList());
-        List<Object> itemValues = redisService.getVs(itemKeys);
+            candidateList.stream().map(item -> "item:{" + item.getId() + "}").collect(Collectors.toList());
+        List<Item> itemValues = redisService.getItems(itemKeys);
         String scene = context.getParams().getValueToString(SCENE);
         long nowSecs = TimeUtil.nowSecs();
         boolean checkExpireTime = config.getContent().isCheckExpireTime();
@@ -127,8 +124,7 @@ public class CombineNode extends AbstractCombineNode {
             if (combineItems.size() >= size) {
                 break;
             }
-            Object value = itemValues == null || i >= itemValues.size() ? null : itemValues.get(i);
-            Item item = value == null ? null : objectMapper.convertValue(value, Item.class);
+            Item item = itemValues == null || i >= itemValues.size() ? null : itemValues.get(i);
             if (!isAvailable(item, scene, nowSecs, checkExpireTime)) {
                 unavailable++;
                 continue;

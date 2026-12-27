@@ -35,6 +35,10 @@ public class EsConfig {
     @Value("${es.password}")
     private String password;
 
+    // A single request fans out to several concurrent searches against the same ES endpoint.
+    @Value("${es.max-connections:24}")
+    private int maxConnections = 24;
+
     @Bean
     public ElasticsearchClient esClient() {
         SSLFactory sslFactory = SSLFactory.builder().withUnsafeTrustMaterial().withUnsafeHostnameVerifier().build();
@@ -43,6 +47,7 @@ public class EsConfig {
         RestClient restClient =
             RestClient.builder(new HttpHost(host, port, "https"))
                 .setHttpClientConfigCallback(httpAsyncClientBuilder -> httpAsyncClientBuilder
+                    .setMaxConnPerRoute(maxConnections).setMaxConnTotal(maxConnections)
                     .setDefaultCredentialsProvider(credentialsProvider).setSSLContext(sslFactory.getSslContext())
                     .setSSLHostnameVerifier(sslFactory.getHostnameVerifier()))
                 .build();

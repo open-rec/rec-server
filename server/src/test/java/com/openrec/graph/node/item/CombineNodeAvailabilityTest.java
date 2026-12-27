@@ -9,7 +9,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-import tools.jackson.databind.ObjectMapper;
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.config.CombineConfig;
 import com.openrec.graph.config.NodeConfig;
@@ -71,9 +70,8 @@ public class CombineNodeAvailabilityTest {
         CombineNode node = new CombineNode(config);
         RedisService redis = mock(RedisService.class);
         Item available = item("scene-1", 1, "0");
-        when(redis.getVs(anyList())).thenReturn(Collections.singletonList(available));
+        when(redis.getItems(anyList())).thenReturn(Collections.singletonList(available));
         ReflectionTestUtils.setField(node, "redisService", redis);
-        ReflectionTestUtils.setField(node, "objectMapper", new ObjectMapper());
         ReflectionTestUtils.setField(node, "requestTrigger",
             new com.openrec.graph.RequestTrigger(Collections.emptyList(), Collections.emptyList(), "", ""));
         ReflectionTestUtils.setField(node, "filterItemSet", Collections.emptySet());

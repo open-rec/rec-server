@@ -12,6 +12,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.HttpClientErrorException;
+import java.util.concurrent.TimeUnit;
 
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,7 @@ public class RankService {
     private String rankPort;
 
     private static final String SCORE_PATH = "/model/score";
+    private volatile long retryStaticAfter = System.nanoTime();
 
     @Autowired
     private RestTemplate restTemplate;
@@ -105,12 +108,10 @@ public class RankService {
         RankUserItems rUserItems = new RankUserItems(userId, candidateIds, targetType);
         rUserItems.setSessionId(sessionId == null ? "" : sessionId);
         rUserItems.setContext(context);
-        rUserItems.setCandidateContexts(candidateContexts);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Lists.newArrayList(MediaType.APPLICATION_JSON));
-        HttpEntity<RankUserItems> reqEntity = new HttpEntity<>(rUserItems, headers);
-        RankItemScores rankItemScores = restTemplate.postForObject(scoreUrl, reqEntity, RankItemScores.class);
+        RankItemScores rankItemScores = postScores(scoreUrl, rUserItems, candidateContexts, headers);
         if (rankItemScores == null || !Integer.valueOf(0).equals(rankItemScores.getCode())
             || (rankItemScores.getStatus() != null && !"success".equals(rankItemScores.getStatus()))) {
             throw new IllegalStateException(
@@ -123,5 +124,27 @@ public class RankService {
                 throw new IllegalStateException("rank-engine returned an incomplete or non-finite score batch");
         }
         return scores;
+    }
+
+    private RankItemScores postScores(String url, RankUserItems request, Map<String, Map<String, Object>> contexts,
+        HttpHeaders headers) {
+        // Only the dedicated endpoint can guarantee that the active runtime does not need these features.
+        // Recheck on every compact call, including the first request following a model switch.
+        if (contexts != null && !contexts.isEmpty() && System.nanoTime() - retryStaticAfter >= 0) {
+            request.setCandidateContexts(Map.of());
+            try {
+                return restTemplate.postForObject(url + "/static", new HttpEntity<>(request, headers),
+                    RankItemScores.class);
+            } catch (HttpClientErrorException e) {
+                int status = e.getStatusCode().value();
+                if (status != 404 && status != 409) {
+                    throw e;
+                }
+                // An older server or a dynamic model needs the full request. Avoid probing it on every call.
+                retryStaticAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            }
+        }
+        request.setCandidateContexts(contexts);
+        return restTemplate.postForObject(url, new HttpEntity<>(request, headers), RankItemScores.class);
     }
 }

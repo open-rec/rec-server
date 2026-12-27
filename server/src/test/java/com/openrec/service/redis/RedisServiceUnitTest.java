@@ -11,6 +11,11 @@ import java.util.Map;
 import java.util.LinkedHashMap;
 
 import org.junit.Assert;
+import com.openrec.config.RedisConfig;
+import com.openrec.proto.model.Item;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.serializer.RedisSerializer;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -49,6 +54,19 @@ public class RedisServiceUnitTest {
         when(redisTemplate.opsForValue()).thenReturn(plainValues);
         when(redisTemplate.opsForSet()).thenReturn(setOperations);
         when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+    }
+
+    @Test
+    public void itemReaderDecodesExistingJsonAndMissingKeys() {
+        RedisConfig config = new RedisConfig();
+        RedisConnectionFactory connection = org.mockito.Mockito.mock(RedisConnectionFactory.class);
+        RedisSerializer writer = config.redisJsonTemplate(connection).getValueSerializer();
+        RedisSerializer reader = config.redisItemTemplate(connection, new ObjectMapper()).getValueSerializer();
+        Map<String, Object> record =
+            Map.of("id", "item-1", "status", 1, "scene", "scene-1", "extFields", Map.of("lang", "en"), "tags", "a,b");
+        Item item = (Item)reader.deserialize(writer.serialize(record));
+        Assert.assertEquals(new ObjectMapper().convertValue(record, Item.class), item);
+        Assert.assertNull(reader.deserialize(null));
     }
 
     @Test

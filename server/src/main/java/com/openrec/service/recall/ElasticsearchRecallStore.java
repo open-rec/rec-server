@@ -19,6 +19,7 @@ import com.openrec.service.es.EsService;
 import com.openrec.util.JsonUtil;
 
 import co.elastic.clients.elasticsearch.core.SearchResponse;
+import co.elastic.clients.json.JsonData;
 import lombok.extern.slf4j.Slf4j;
 
 /** Reads versioned offline recall tables through stable per-algorithm Elasticsearch aliases. */
@@ -29,8 +30,9 @@ public class ElasticsearchRecallStore implements RecallStore {
     private static final String EMBEDDING_INDEX_FORMAT = "%s-%s-index";
     private static final String EMBEDDING_VECTORS_QUERY =
         "{\"query\":{\"constant_score\":{\"filter\":{" + "\"terms\":{\"id\":%s}}}}}}";
+    // The id keyword has doc values. Reading _source would inflate the entire vector for each hit.
     private static final String EMBEDDING_RECALL_QUERY =
-        "{\"_source\":{\"includes\":[\"id\"]},\"knn\":{\"field\":\"vector\","
+        "{\"_source\":false,\"docvalue_fields\":[\"id\"],\"knn\":{\"field\":\"vector\","
             + "\"query_vector\":%s,\"k\":%d,\"num_candidates\":%d},\"size\":%d}";
 
     @Autowired
@@ -212,9 +214,18 @@ public class ElasticsearchRecallStore implements RecallStore {
         if (response == null || response.hits() == null) {
             return Collections.emptyList();
         }
-        return response.hits().hits().stream().filter(hit -> hit.source() != null && hit.source().getId() != null)
-            .map(hit -> new ScoreResult(hit.source().getId(), hit.score() == null ? 0d : hit.score()))
-            .collect(Collectors.toList());
+        List<ScoreResult> results = new ArrayList<>(response.hits().hits().size());
+        for (var hit : response.hits().hits()) {
+            JsonData field = hit.fields().get("id");
+            if (field == null) {
+                continue;
+            }
+            var ids = field.toJson().asJsonArray();
+            if (!ids.isEmpty()) {
+                results.add(new ScoreResult(ids.getString(0), hit.score() == null ? 0d : hit.score()));
+            }
+        }
+        return results;
     }
 
     static List<Double> average(List<List<Double>> vectors) {

@@ -302,11 +302,28 @@ Common properties:
 | `server.port` | `13579` |
 | `server.pushService` | `pushRedisService` |
 | `redis.hostName` / `redis.port` | `127.0.0.1` / `6379` |
+| `redis.maxTotal` | 24 pooled connections, also the idle ceiling |
+| `es.max-connections` | 24 HTTP connections to Elasticsearch |
 | `es.host` / `es.port` | `127.0.0.1` / `9200` |
 | `rank.host` / `rank.port` | `127.0.0.1` / `8123` |
 | `serving.graph.item-file` | `item_graph.json` |
 | `serving.graph.user-file` | `user_graph.json` |
 | `recommend.deadline-ms` | `1000` |
+
+The two Compose profiles set a 40 ms JVM GC pause target for the short online
+graph stages. Override `REC_SERVER_JAVA_TOOL_OPTIONS` to tune the JVM for your host.
+The target is a hint to the collector. Graph deadlines remain independent.
+
+Vector recall reads the `id` keyword via Elasticsearch doc values, as configured by
+the OpenRec index builders. Custom vector mappings must enable doc values on `id`.
+The item merge performs one typed Redis MGET, so entity updates remain visible on
+the next read.
+
+For requests with per-candidate metadata, rec-server tries `/model/score/static`.
+Rank-engine rechecks compatibility with the active model on every compact request.
+HTTP 409 (dynamic features required) or 404 (older engine) triggers one full
+`/model/score` request and a 30-second pause before the next compact attempt.
+Other failures follow the usual ranking fallback. Include both routes in monitoring.
 
 Recommendation graph executions emit a structured `graph_trace` log containing request/experiment/
 graph-version metadata and per-node status, queue time, execution time, input/output counts, and

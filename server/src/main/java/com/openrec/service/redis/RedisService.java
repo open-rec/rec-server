@@ -9,6 +9,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
 
+import com.openrec.proto.model.Item;
 import com.openrec.proto.model.ScoreResult;
 
 @Service
@@ -19,6 +20,13 @@ public class RedisService {
 
     @Autowired
     private RedisTemplate redisJsonTemplate;
+
+    @Autowired
+    private RedisTemplate<String, Item> redisItemTemplate;
+
+    public List<Item> getItems(List<String> keys) {
+        return redisItemTemplate.opsForValue().multiGet(keys);
+    }
 
     public void addSet(String key, String value) {
         redisTemplate.opsForSet().add(key, value);

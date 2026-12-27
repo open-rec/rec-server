@@ -23,6 +23,8 @@ import com.openrec.service.es.EsService;
 
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
+import co.elastic.clients.json.JsonData;
+import jakarta.json.Json;
 
 public class RecallStoreUnitTest {
 
@@ -93,10 +95,8 @@ public class RecallStoreUnitTest {
         RecallDocument trigger = new RecallDocument();
         trigger.setId("trigger");
         trigger.setVector(Arrays.asList(1.0, 2.0));
-        RecallDocument recalled = new RecallDocument();
-        recalled.setId("embedding-result");
         when(es.search(eq("scene-1-item-seq-emb-index"), anyString(), eq(RecallDocument.class), eq("50ms")))
-            .thenReturn(response(trigger, 1.0), response(recalled, 0.75));
+            .thenReturn(response(trigger, 1.0), vectorHits("embedding-result", 0.75));
 
         List<ScoreResult> result =
             store.embedding("item-seq-emb", "scene-1", Collections.singletonList("trigger"), 5, 50);
@@ -108,17 +108,15 @@ public class RecallStoreUnitTest {
     public void elasticsearchQueryEmbeddingSearchesDirectlyWithRequestedSize() throws IOException {
         EsService es = mock(EsService.class);
         ElasticsearchRecallStore store = elasticsearchStore(es);
-        RecallDocument recalled = new RecallDocument();
-        recalled.setId("query-result");
         when(es.search(eq("query-title-emb-index"), anyString(), eq(RecallDocument.class), eq("50ms")))
-            .thenReturn(response(recalled, 0.85));
+            .thenReturn(vectorHits("query-result", 0.85));
 
         List<ScoreResult> result = store.queryEmbedding("query-title-emb", Arrays.asList(1.0, 2.0), 25, 50);
         assertEquals(Collections.singletonList("query-result"), ids(result));
         assertEquals(0.85, result.get(0).getScore(), 0.000001);
         verify(es).search(eq("query-title-emb-index"),
             org.mockito.ArgumentMatchers.argThat(query -> query.contains("\"k\":25,\"num_candidates\":50")
-                && query.contains("\"_source\":{\"includes\":[\"id\"]}")),
+                && query.contains("\"_source\":false") && query.contains("\"docvalue_fields\":[\"id\"]")),
             eq(RecallDocument.class), eq("50ms"));
 
         assertEquals(Collections.emptyList(),
@@ -186,6 +184,14 @@ public class RecallStoreUnitTest {
         document.setRightItem(rightItem);
         document.setScore(score);
         return document;
+    }
+
+    private static SearchResponse<RecallDocument> vectorHits(String id, double score) {
+        // Elasticsearch document ids are internal. Only the keyword field identifies a candidate.
+        Hit<RecallDocument> missing = Hit.of(h -> h.index("idx").id("missing"));
+        Hit<RecallDocument> hit = Hit.of(h -> h.index("idx").id("internal").score(score).fields("id",
+            JsonData.of(Json.createArrayBuilder().add(id).build())));
+        return responseFromHits(Arrays.asList(missing, hit));
     }
 
     private static SearchResponse<RecallDocument> response(RecallDocument document, double score) {
