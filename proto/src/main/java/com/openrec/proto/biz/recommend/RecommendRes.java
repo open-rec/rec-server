@@ -13,6 +13,7 @@ public class RecommendRes<T> {
     private List<ScoreResult> results;
 
     private List<T> detailInfos;
+    private RecommendationContext context;
 
     /** Present for debug requests; independent of which candidates reach the final results. */
     private List<RecallDiagnostic> recallDiagnostics;

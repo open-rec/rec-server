@@ -4,10 +4,11 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,8 @@ import com.openrec.graph.GraphConfig;
 import com.openrec.graph.GraphPlan;
 import com.openrec.graph.trace.GraphTraceContext;
 import com.openrec.proto.biz.recommend.RecommendReq;
+import com.openrec.proto.biz.recommend.RecommendationContext;
+import com.openrec.util.TimeUtil;
 import com.openrec.proto.biz.recommend.RecommendRes;
 import com.openrec.service.rec.RecService;
 
@@ -31,7 +34,16 @@ public class AbExperimentService {
     private final RecService recService;
     private final ConcurrentMap<String, Experiment> experiments = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Experiment> userExperiments = new ConcurrentHashMap<>();
-    private final AtomicReference<RoutingConfig> routing = new AtomicReference<>(new RoutingConfig());
+
+    private record Snapshot(RoutingConfig routing, Map<String, Prepared> live, String generation) {
+    }
+
+    private volatile Snapshot active = new Snapshot(new RoutingConfig(), Map.of(), UUID.randomUUID().toString());
+    private final ConcurrentMap<String, GraphPlan> warmed = new ConcurrentHashMap<>();
+
+    private void replaceRouting(RoutingConfig config) {
+        active = new Snapshot(config, active.live, UUID.randomUUID().toString());
+    }
 
     @Autowired
     public AbExperimentService(RecService recService) {
@@ -55,29 +67,179 @@ public class AbExperimentService {
 
     public <T> RecommendRes<T> execute(RecommendReq request, String requestId,
         java.util.function.Consumer<GraphConfig> admission) {
-        String experimentName = resolve(request);
-        String targetType = request == null ? RecommendReq.TARGET_ITEM : request.getTargetType();
-        String scene = request == null ? null : request.getScene();
-        Experiment experiment = required(experiments(targetType), experimentName);
-        admission.accept(experiment.graph);
-        GraphTraceContext trace =
-            GraphTraceContext.create(requestId, targetType, scene, experimentName, experiment.version);
-        return recService.execute(request, experiment.plan, trace);
+        ServingDecision decision = decide(request, requestId);
+        admission.accept(decision.graph());
+        return executeSelected(request, decision);
     }
 
     public void validate(GraphConfig graph) {
         recService.compileGraph(graph);
     }
 
+    private record Prepared(ExperimentPlan plan, Experiment a, Experiment b) {
+        Experiment selected(String group) {
+            return "A".equals(group) ? a : b;
+        }
+    }
+
+    public synchronized Map<String, Object> catalog() {
+        return Map.of("generation", active.generation, "plans",
+            active.live.values().stream().map(Prepared::plan).toList());
+    }
+
+    private void checkMutable(String target, String name) {
+        if (RecommendReq.TARGET_ITEM.equals(target) && active.live.values().stream().map(Prepared::plan)
+            .anyMatch(p -> p.a().runtime().equals(name) || p.b().runtime().equals(name)))
+            throw new IllegalArgumentException("pause experiments referencing runtime " + name + " first");
+    }
+
+    private Experiment pin(ExperimentPlan.Arm arm) {
+        Experiment value = required(arm.runtime());
+        if (!value.enabled || !arm.version().equals(value.version) || !arm.checksum().equals(value.checksum))
+            throw new IllegalArgumentException("runtime disabled or publication changed: " + arm.runtime());
+        return value;
+    }
+
+    /** Probing can be slow. Keep the old immutable snapshot serving throughout and recheck the pins before swapping. */
+    public Map<String, Object> install(String expected, List<ExperimentPlan> plans, String sampleUser) {
+        if (plans == null || plans.size() > 64)
+            throw new IllegalArgumentException("invalid plan list");
+        Snapshot before = active;
+        if (!before.generation.equals(expected))
+            throw new IllegalArgumentException("stale experiment snapshot");
+        Map<String, Prepared> previous = before.live;
+        Map<String, Prepared> next = new LinkedHashMap<>();
+        for (ExperimentPlan p : plans) {
+            if (p == null || next.containsKey(p.ab_id()) || next.values().stream().anyMatch(v -> v.plan.overlaps(p)))
+                throw new IllegalArgumentException("duplicate or overlapping experiments");
+            Prepared value = new Prepared(p, pin(p.a()), pin(p.b()));
+            Prepared old = previous.get(p.ab_id());
+            if (old != null && old.plan.revision() == p.revision() && !p.sameAllocation(old.plan))
+                throw new IllegalArgumentException("allocation changes require a new revision");
+            if (old == null || !p.sameAllocation(old.plan) || old.a != value.a || old.b != value.b) {
+                if (StringUtils.isBlank(sampleUser))
+                    throw new IllegalArgumentException("a representative user is required");
+                RecommendReq sample = new RecommendReq();
+                sample.setUserId(sampleUser);
+                sample.setScene(p.scene());
+                sample.setSize(10);
+                sample.setType("click");
+                sample.setParams(new LinkedHashMap<>(Map.of("targetType", "item", "placement", p.placement())));
+                if (!p.attribute().isEmpty())
+                    sample.getParams().put(p.attribute(), p.value());
+                for (Experiment candidate : value.a == value.b ? List.of(value.a) : List.of(value.a, value.b)) {
+                    recService.probe(sample, candidate.plan, "ab-prepare-" + p.ab_id(), 10000, 2000);
+                    recService.probe(sample, candidate.plan, "ab-verify-" + p.ab_id(), 0, 0);
+                }
+            }
+            next.put(p.ab_id(), value);
+        }
+        synchronized (this) {
+            if (!active.generation.equals(expected))
+                throw new IllegalArgumentException("experiment snapshot changed, refresh before publishing");
+            for (Prepared value : next.values()) {
+                if (pin(value.plan.a()) != value.a || pin(value.plan.b()) != value.b
+                    || active.routing.getParam().equals(value.plan.attribute()))
+                    throw new IllegalArgumentException("runtime changed or routing parameter conflicts with audience");
+            }
+            active = new Snapshot(active.routing, Map.copyOf(next), UUID.randomUUID().toString());
+            return catalog();
+        }
+    }
+
+    public ServingDecision decide(RecommendReq request, String requestId) {
+        return decide(request, requestId, null, 0, null);
+    }
+
+    /** Only the authenticated demo endpoint supplies a forced experiment or group. */
+    public ServingDecision decide(RecommendReq req, String requestId, String previewId, int revision, String group) {
+        String target = req.getTargetType();
+        Map<String, Object> params = req.getParams() == null ? Map.of() : req.getParams();
+        Snapshot captured = active;
+        RoutingConfig config = captured.routing;
+        boolean item = RecommendReq.TARGET_ITEM.equals(target);
+        if (params.containsKey("ab_id") || params.containsKey("group_id"))
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "experiment selection requires the demo endpoint");
+        boolean explicit = params.containsKey(config.getParam()) || params.containsKey("ab");
+        String name = null;
+        String source = explicit ? "manual" : "default";
+        Map<String, Prepared> snapshot = captured.live;
+        Prepared match = null;
+        if (previewId != null) {
+            match = snapshot.get(previewId);
+            if (explicit || !item || match == null || match.plan.promoted() || match.plan.revision() != revision
+                || !match.plan.scene().equals(req.getScene()) || !match.plan.placement().equals(params.get("placement"))
+                || StringUtils.isBlank(req.getUserId()) || (group != null && !"A".equals(group) && !"B".equals(group)))
+                throw new IllegalArgumentException("experiment or group unavailable, refresh the list");
+            if (group == null)
+                group = match.plan.group(req.getUserId(), true);
+            source = "preview";
+        } else if (item && !explicit && !req.isDebug() && TimeUtil.replayEpochSeconds() == 0) {
+            for (Prepared current : snapshot.values()) {
+                if (current.plan.eligible(req)) {
+                    group = current.plan.group(req.getUserId(), false);
+                    source = group == null ? "outside" : current.plan.promoted() ? "promoted" : "experiment";
+                    if (group != null)
+                        match = current;
+                    break;
+                }
+            }
+        }
+        Experiment runtime;
+        RecommendationContext context = new RecommendationContext();
+        if (match != null) {
+            runtime = match.selected(group);
+            name = ("A".equals(group) ? match.plan.a() : match.plan.b()).runtime();
+            context.setAb_id(match.plan.ab_id());
+            context.setRevision(match.plan.revision());
+            context.setGroup_id(group);
+        } else {
+            Map<String, Experiment> available = experiments(target);
+            name = route(req, config, available);
+            runtime = available.get(name);
+            if (runtime == null || !runtime.enabled) {
+                name = DEFAULT_EXPERIMENT;
+                runtime = required(available, name);
+            }
+        }
+        GraphTraceContext trace = GraphTraceContext.create(requestId, target, req.getScene(), name, runtime.version);
+        context.setTraceId(trace.getTraceId());
+        context.setRequestId(trace.getRequestId());
+        context.setTargetType(target);
+        context.setScene(req.getScene());
+        context.setPlacement(params.get("placement") instanceof String p ? p : null);
+        context.setSource(source);
+        context.setRuntime(name);
+        context.setGraphVersion(runtime.version);
+        context.setChecksum(runtime.checksum);
+        boolean verified = match != null || item && warmed.get(name) == runtime.plan;
+        return new ServingDecision(runtime.graph, runtime.plan, trace, context, verified);
+    }
+
+    public <T> RecommendRes<T> executeSelected(RecommendReq request, ServingDecision decision) {
+        return recService.executeSelected(request, decision);
+    }
+
     public String resolve(RecommendReq request) {
-        RoutingConfig config = routing.get();
-        Object routeValue =
-            request == null || request.getParams() == null ? null : request.getParams().get(config.getParam());
+        return route(request, active.routing, experiments(request == null ? "item" : request.getTargetType()));
+    }
+
+    private String route(RecommendReq request, RoutingConfig config, Map<String, Experiment> available) {
+        Map<String, Object> params = request == null || request.getParams() == null ? Map.of() : request.getParams();
+        boolean manual = available == experiments && params.containsKey(config.getParam());
+        Object routeValue = params.get(manual ? config.getParam() : DEFAULT_ROUTE_PARAM);
         String value = routeValue == null ? "" : String.valueOf(routeValue).trim();
-        String candidate = config.getRoutes().get(value);
-        if (StringUtils.isBlank(candidate) && isRoutable(value))
-            candidate = value;
-        return isRoutable(candidate) ? candidate : config.getDefaultExperiment();
+        String name = manual ? config.getRoutes().getOrDefault(value, value) : value;
+        if (enabled(available, name))
+            return name;
+        String fallback = available == experiments ? config.getDefaultExperiment() : DEFAULT_EXPERIMENT;
+        return enabled(available, fallback) ? fallback : DEFAULT_EXPERIMENT;
+    }
+
+    private boolean enabled(Map<String, Experiment> available, String name) {
+        Experiment item = available.get(name);
+        return item != null && item.enabled;
     }
 
     public GraphConfig graph(String experiment) {
@@ -94,18 +256,22 @@ public class AbExperimentService {
         activate(RecommendReq.TARGET_ITEM, experiment, graph, version, checksum);
     }
 
-    public void activate(String targetType, String experiment, GraphConfig graph, String version, String checksum) {
+    public synchronized void activate(String targetType, String experiment, GraphConfig graph, String version,
+        String checksum) {
         String name = normalize(experiment);
+        checkMutable(targetType, name);
         GraphPlan plan = recService.compileGraph(graph);
         ConcurrentMap<String, Experiment> values = experiments(targetType);
         Experiment previous = values.get(name);
         boolean enabled = DEFAULT_EXPERIMENT.equals(name) || previous != null && previous.enabled;
+        if (values == experiments)
+            warmed.remove(name);
         values.put(name, new Experiment(graph, plan, version, checksum, Instant.now().toString(), enabled));
         if (DEFAULT_EXPERIMENT.equals(name))
             recService.replaceGraphConfig(targetType, graph);
     }
 
-    public Map<String, Object> create(String requestedName) {
+    public synchronized Map<String, Object> create(String requestedName) {
         String name = validateName(requestedName);
         if (DEFAULT_EXPERIMENT.equals(name))
             throw new IllegalArgumentException("default experiment already exists");
@@ -118,10 +284,14 @@ public class AbExperimentService {
         return status(name);
     }
 
-    public Map<String, Object> setEnabled(String experiment, boolean enabled) {
+    public synchronized Map<String, Object> setEnabled(String experiment, boolean enabled) {
         String name = validateName(experiment);
         if (DEFAULT_EXPERIMENT.equals(name) && !enabled) {
             throw new IllegalArgumentException("default experiment cannot be disabled");
+        }
+        if (!enabled) {
+            checkMutable("item", name);
+            resetFallback(name);
         }
         experiments.compute(name, (key, item) -> {
             if (item == null)
@@ -134,19 +304,22 @@ public class AbExperimentService {
         return status(name);
     }
 
-    public Map<String, Object> delete(String experiment) {
+    public synchronized Map<String, Object> delete(String experiment) {
         String name = validateName(experiment);
         if (DEFAULT_EXPERIMENT.equals(name))
             throw new IllegalArgumentException("default experiment cannot be deleted");
+        checkMutable("item", name);
+        warmed.remove(name);
+        resetFallback(name);
         if (experiments.remove(name) == null)
             throw new IllegalArgumentException("experiment does not exist: " + name);
-        RoutingConfig current = routing.get();
+        RoutingConfig current = active.routing;
         Map<String, String> routes = new LinkedHashMap<>();
         current.getRoutes().forEach((value, target) -> {
             if (!name.equals(target))
                 routes.put(value, target);
         });
-        routing.set(new RoutingConfig(current.getParam(), current.getDefaultExperiment(), routes));
+        replaceRouting(new RoutingConfig(current.getParam(), current.getDefaultExperiment(), routes));
         return status();
     }
 
@@ -184,7 +357,7 @@ public class AbExperimentService {
     }
 
     public Map<String, Object> routing() {
-        RoutingConfig value = routing.get();
+        RoutingConfig value = active.routing;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("param", value.getParam());
         result.put("defaultExperiment", value.getDefaultExperiment());
@@ -192,10 +365,49 @@ public class AbExperimentService {
         return result;
     }
 
-    public Map<String, Object> configureRouting(RoutingConfig requested) {
+    /** Verify custom routes before publishing a new fallback. Keep ordinary requests on their old snapshot. */
+    public Map<String, Object> prepareRouting(RoutingConfig requested) {
+        if (requested == null)
+            throw new IllegalArgumentException("routing config is required");
+        Snapshot before = active;
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        names.add(normalize(requested.getDefaultExperiment()));
+        if (requested.getRoutes() != null)
+            names.addAll(requested.getRoutes().values());
+        names.remove(DEFAULT_EXPERIMENT);
+        Map<String, Experiment> targets = new LinkedHashMap<>();
+        for (String name : names) {
+            Experiment target = required(name);
+            if (!target.enabled)
+                throw new IllegalArgumentException("disabled runtime: " + name);
+            RecommendReq sample = new RecommendReq();
+            sample.setUserId(requested.sampleUser);
+            sample.setScene(requested.sampleScene);
+            sample.setSize(10);
+            sample.setType("click");
+            sample.setParams(new LinkedHashMap<>(Map.of("targetType", "item")));
+            recService.probe(sample, target.plan, "route-prepare", 10000, 2000);
+            recService.probe(sample, target.plan, "route-verify", 0, 0);
+            targets.put(name, target);
+        }
+        synchronized (this) {
+            if (before != active
+                || targets.entrySet().stream().anyMatch(e -> e.getValue() != experiments.get(e.getKey())))
+                throw new IllegalArgumentException("routing changed during preparation");
+            targets.forEach((name, target) -> warmed.put(name, target.plan));
+            return configureRouting(requested);
+        }
+    }
+
+    public synchronized Map<String, Object> configureRouting(RoutingConfig requested) {
         if (requested == null)
             throw new IllegalArgumentException("routing config is required");
         String param = StringUtils.defaultIfBlank(requested.getParam(), DEFAULT_ROUTE_PARAM).trim();
+        if (!param.matches("[a-zA-Z][a-zA-Z0-9_]{0,63}"))
+            throw new IllegalArgumentException("invalid route parameter");
+        if (List.of("placement", "targetType", "group_id", "ab_id").contains(param)
+            || active.live.values().stream().anyMatch(v -> param.equals(v.plan.attribute())))
+            throw new IllegalArgumentException("parameter is reserved or used in an audience");
         String fallback = normalize(requested.getDefaultExperiment());
         if (!isRoutable(fallback)) {
             throw new IllegalArgumentException("default experiment does not exist: " + fallback);
@@ -209,13 +421,14 @@ public class AbExperimentService {
                 routes.put(value.trim(), experiment);
             });
         }
-        routing.set(new RoutingConfig(param, fallback, routes));
+        replaceRouting(new RoutingConfig(param, fallback, routes));
         return routing();
     }
 
-    private Experiment select(RecommendReq request) {
-        String targetType = request == null ? RecommendReq.TARGET_ITEM : request.getTargetType();
-        return required(experiments(targetType), resolve(request));
+    private void resetFallback(String name) {
+        RoutingConfig current = active.routing;
+        if (name.equals(current.getDefaultExperiment()))
+            replaceRouting(new RoutingConfig(current.getParam(), DEFAULT_EXPERIMENT, current.getRoutes()));
     }
 
     private boolean isRoutable(String experiment) {
@@ -229,7 +442,7 @@ public class AbExperimentService {
         return required(experiments, experiment);
     }
 
-    private Experiment required(ConcurrentMap<String, Experiment> values, String experiment) {
+    private Experiment required(Map<String, Experiment> values, String experiment) {
         Experiment item = values.get(normalize(experiment));
         if (item == null)
             throw new IllegalArgumentException("experiment does not exist: " + experiment);
@@ -237,7 +450,11 @@ public class AbExperimentService {
     }
 
     private ConcurrentMap<String, Experiment> experiments(String targetType) {
-        return RecommendReq.TARGET_USER.equals(targetType) ? userExperiments : experiments;
+        if (RecommendReq.TARGET_USER.equals(targetType))
+            return userExperiments;
+        if (!RecommendReq.TARGET_ITEM.equals(targetType))
+            throw new IllegalArgumentException("unknown target");
+        return experiments;
     }
 
     private static String normalize(String experiment) {
@@ -277,6 +494,17 @@ public class AbExperimentService {
 
     public static class RoutingConfig {
         private String param = DEFAULT_ROUTE_PARAM;
+        private String sampleUser = "user_0";
+        private String sampleScene = "scene_0";
+
+        public void setSampleUser(String sampleUser) {
+            this.sampleUser = sampleUser;
+        }
+
+        public void setSampleScene(String sampleScene) {
+            this.sampleScene = sampleScene;
+        }
+
         private String defaultExperiment = DEFAULT_EXPERIMENT;
         private Map<String, String> routes = Collections.emptyMap();
 

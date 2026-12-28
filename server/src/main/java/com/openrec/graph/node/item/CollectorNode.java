@@ -61,6 +61,7 @@ public class CollectorNode extends AbstractCollectorNode {
         // Keep this capability deploy-time configurable: standalone enables it, while cluster
         // clients report impressions that were actually rendered through the Push API.
         if (TimeUtil.replayEpochSeconds() == 0 && !context.isWarmup()
+            && !context.getParams().getValueToBool("_openrecPreview")
             && (environment == null || environment.getProperty("collector.fake-expose.enabled", Boolean.class, true))) {
             writeFakeExpose(context, finalItems);
         }

@@ -25,6 +25,9 @@ public class PushRedisService implements PushService {
 
     private static final String USER_KEY = "user:{%s}";
     private static final String ITEM_KEY = "item:{%s}";
+    @Autowired
+    private com.openrec.ab.ExperimentFacts facts;
+
     private static final String EVENT_KEY = "event:{%s}:%s:%s";
 
     @Autowired
@@ -72,6 +75,8 @@ public class PushRedisService implements PushService {
             for (Map.Entry<String, Map<String, Double>> userEventEntry : userEvents.entrySet()) {
                 redisService.addZSets(userEventEntry.getKey(), userEventEntry.getValue());
             }
+            if (facts != null)
+                events.forEach(facts::feedback);
         } else if (eventReq.getCmd() == PushCmd.DELETE) {
             Map<String,
                 List<String>> eventItems = events.stream()
@@ -81,6 +86,8 @@ public class PushRedisService implements PushService {
             for (Map.Entry<String, List<String>> entry : eventItems.entrySet()) {
                 redisService.removeZSetValues(entry.getKey(), entry.getValue());
             }
+            if (facts != null)
+                events.forEach(facts::retract);
         }
     }
 }

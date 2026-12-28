@@ -11,6 +11,8 @@ import com.openrec.proto.model.Item;
 import com.openrec.proto.model.User;
 import com.openrec.service.metrics.ApiMetricsService;
 import com.openrec.ab.AbExperimentService;
+import com.openrec.ab.ServingDecision;
+import com.openrec.ab.ExperimentFacts;
 import com.openrec.config.BlockingTaskExecutor;
 import com.openrec.service.rec.RecommendationReadiness;
 
@@ -24,6 +26,9 @@ public class RecommendController {
 
     @Autowired
     private RecommendationReadiness readiness;
+
+    @Autowired
+    private ExperimentFacts facts;
 
     @Autowired
     private AbExperimentService abExperimentService;
@@ -57,14 +62,35 @@ public class RecommendController {
 
     private <T> Mono<JsonRes<RecommendRes<T>>> recommendTarget(JsonReq<RecommendReq> recommendReq, String target) {
         prepareTarget(recommendReq.getBody(), target);
-        readiness.requireReady(recommendReq.getBody());
-        String experiment = abExperimentService.resolve(recommendReq.getBody());
-        return blockingTaskExecutor
-            .submit(() -> new JsonRes<>(apiMetricsService.recordRecommend(experiment, () -> readiness.serve(() -> {
-                readiness.requireReady(recommendReq.getBody());
-                return abExperimentService.<T>execute(recommendReq.getBody(), recommendReq.getRequestId(),
-                    selected -> readiness.requireReady(recommendReq.getBody(), selected));
-            }))));
+        return run(recommendReq.getBody(),
+            abExperimentService.decide(recommendReq.getBody(), recommendReq.getRequestId()));
+    }
+
+    public Mono<JsonRes<RecommendRes<Item>>> experience(JsonReq<RecommendReq> req, String id, int revision,
+        String group) {
+        prepareTarget(req.getBody(), RecommendReq.TARGET_ITEM);
+        return run(req.getBody(), abExperimentService.decide(req.getBody(), req.getRequestId(), id, revision, group));
+    }
+
+    private <T> Mono<JsonRes<RecommendRes<T>>> run(RecommendReq req, ServingDecision decision) {
+        return Mono.defer(() -> {
+            long start = System.nanoTime();
+            if (decision.measured())
+                facts.decision(decision, req.getUserId());
+            Mono<JsonRes<RecommendRes<T>>> result = Mono.defer(() -> {
+                readiness.requireReady(decision);
+                return blockingTaskExecutor.submit(() -> new JsonRes<>(
+                    apiMetricsService.recordRecommend(decision.context().getRuntime(), () -> readiness.serve(() -> {
+                        readiness.requireReady(decision);
+                        return abExperimentService.<T>executeSelected(req, decision);
+                    }))));
+            });
+            if (!decision.measured())
+                return result;
+            return result.doOnSuccess(res -> facts.outcome(decision, start, res.getData(), "ok"))
+                .doOnError(err -> facts.outcome(decision, start, null, "error"))
+                .doOnCancel(() -> facts.outcome(decision, start, null, "cancelled"));
+        });
     }
 
     private static void prepareTarget(RecommendReq request, String targetType) {

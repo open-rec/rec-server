@@ -20,8 +20,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/openrec
-COPY --from=build /src/server/target/rec-server-0.2.3.jar ./rec-server.jar
-COPY --from=build /src/contrib/target/rec-contrib-0.2.3.jar ./plugins/rec-contrib.jar
+COPY --from=build /src/server/target/rec-server-0.2.5.jar ./rec-server.jar
+COPY --from=build /src/contrib/target/rec-contrib-0.2.5.jar ./plugins/rec-contrib.jar
 COPY docker-entrypoint.sh ./
 
 EXPOSE 13579

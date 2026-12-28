@@ -7,10 +7,19 @@ import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.openrec.proto.JsonRes;
+import com.openrec.proto.JsonReq;
+import com.openrec.proto.biz.recommend.RecommendReq;
+import com.openrec.proto.biz.recommend.RecommendRes;
+import com.openrec.proto.biz.recommend.RecommendationContext;
+import com.openrec.proto.model.Item;
+import com.openrec.ab.ExperimentPlan;
+import com.openrec.ab.ExperimentFacts;
+import com.openrec.controller.api.RecommendController;
 import com.openrec.proto.model.ScoreResult;
 import com.openrec.service.recall.RecallStore;
 import com.openrec.service.rec.ServingGraphService;
@@ -37,6 +46,70 @@ public class ServingGraphController {
 
     @Autowired
     private RecallStore recallStore;
+
+    @Autowired
+    private ExperimentFacts facts;
+
+    @Autowired
+    private RecommendController recommend;
+
+    public record Installation(String expected, List<ExperimentPlan> plans, String sampleUser) {
+    }
+
+    @GetMapping("/plans")
+    public JsonRes<Map<String, Object>> plans(@RequestHeader(value = "X-OpenRec-Token", required = false) String auth) {
+        authorize(auth);
+        return new JsonRes<>(abExperimentService.catalog());
+    }
+
+    @PutMapping("/plans")
+    public Mono<ResponseEntity<JsonRes<Map<String, Object>>>> install(
+        @RequestHeader(value = "X-OpenRec-Token", required = false) String auth, @RequestBody Installation input) {
+        authorize(auth);
+        return prepare(() -> abExperimentService.install(input.expected(), input.plans(), input.sampleUser()));
+    }
+
+    private Mono<ResponseEntity<JsonRes<Map<String, Object>>>>
+        prepare(java.util.function.Supplier<Map<String, Object>> action) {
+        return blockingTaskExecutor.submit(() -> {
+            try {
+                return ResponseEntity.ok(new JsonRes<>(action.get()));
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                String detail = error instanceof IllegalStateException ? "Runtime 预热失败，请检查样例用户、场景候选及节点状态。原配置继续生效。"
+                    : error.getMessage();
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new JsonRes<Map<String, Object>>(409, false, detail, null));
+            }
+        });
+    }
+
+    @GetMapping("/facts")
+    public Mono<JsonRes<Map<String, Object>>>
+        facts(@RequestHeader(value = "X-OpenRec-Token", required = false) String auth) {
+        authorize(auth);
+        return blockingTaskExecutor.submit(() -> new JsonRes<>(facts.snapshot()));
+    }
+
+    @PostMapping("/plans/preview")
+    public JsonRes<RecommendationContext> preview(
+        @RequestHeader(value = "X-OpenRec-Token", required = false) String auth, @RequestBody RecommendReq request) {
+        authorize(auth);
+        request.setTargetType(RecommendReq.TARGET_ITEM);
+        return new JsonRes<>(abExperimentService.decide(request, "simulation").context());
+    }
+
+    @PostMapping("/experience")
+    public Mono<JsonRes<RecommendRes<Item>>> experience(
+        @RequestHeader(value = "X-OpenRec-Token", required = false) String auth, @RequestParam("ab_id") String id,
+        @RequestParam("revision") int revision, @RequestParam(value = "group_id", required = false) String group,
+        @RequestBody JsonReq<RecommendReq> req) {
+        authorize(auth);
+        try {
+            return recommend.experience(req, id, revision, group);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage(), e);
+        }
+    }
 
     /** Read a single active table for the demo without executing ranking or recording impressions. */
     @GetMapping("/recall/{channel}")
@@ -76,11 +149,11 @@ public class ServingGraphController {
     }
 
     @PutMapping("/routing")
-    public Mono<JsonRes<Map<String, Object>>> routing(
+    public Mono<ResponseEntity<JsonRes<Map<String, Object>>>> routing(
         @RequestHeader(value = "X-OpenRec-Token", required = false) String requestToken,
         @RequestBody AbExperimentService.RoutingConfig routing) {
         authorize(requestToken);
-        return lifecycle(() -> abExperimentService.configureRouting(routing));
+        return prepare(() -> abExperimentService.prepareRouting(routing));
     }
 
     @PostMapping("/experiments")

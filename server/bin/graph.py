@@ -1,5 +1,6 @@
 import json
 import sys
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import networkx as nx
@@ -28,7 +29,9 @@ def show_graph(json_file=""):
             font_weight="bold",
             edge_color="gray")
     plt.title("online recommend DAG")
-    plt.savefig("doc/graph.jpeg", format="jpeg", dpi=300)
+    output = Path(__file__).resolve().parents[1] / "target" / (Path(json_file).stem + ".jpeg")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(output, format="jpeg", dpi=300)
     plt.show()
 
 

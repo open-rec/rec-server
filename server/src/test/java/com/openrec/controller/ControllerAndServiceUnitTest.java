@@ -106,15 +106,18 @@ public class ControllerAndServiceUnitTest {
         ReflectionTestUtils.setField(recommendController, "blockingTaskExecutor", blockingTaskExecutor);
         RecommendReq req = new RecommendReq();
         RecommendRes<Item> res = new RecommendRes<>();
-        when(experiments.resolve(req)).thenReturn("default");
-        doReturn(res).when(experiments).execute(eq(req), anyString(), any());
+        var ctx = new com.openrec.proto.biz.recommend.RecommendationContext();
+        ctx.setRuntime("default");
+        var decision = new com.openrec.ab.ServingDecision(null, null, null, ctx, false);
+        when(experiments.decide(any(), anyString())).thenReturn(decision);
+        doReturn(res).when(experiments).executeSelected(eq(req), eq(decision));
         assertSame(res, recommendController.recommend(new JsonReq<>(req)).block().getData());
         assertEquals(RecommendReq.TARGET_ITEM, req.getTargetType());
         assertSame(res, recommendController.recommendItem(new JsonReq<>(req)).block().getData());
 
         RecommendReq userReq = new RecommendReq();
         RecommendRes<User> userRes = new RecommendRes<>();
-        doReturn(userRes).when(experiments).execute(eq(userReq), anyString(), any());
+        doReturn(userRes).when(experiments).executeSelected(eq(userReq), eq(decision));
         com.openrec.proto.JsonRes<RecommendRes<User>> userResponse =
             recommendController.recommendUser(new JsonReq<>(userReq)).block();
         assertEquals(com.openrec.proto.ProtoCode.SUCCESS, userResponse.getCode());

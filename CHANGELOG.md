@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5 — 2026-12-29
+
+- Route eligible item requests to pinned experiment graphs and return the actual assignment and trace context. Separate manual previews from ordinary traffic.
+- Record decisions and outcomes in a bounded Standalone buffer or the Cluster experiment topic. Preserve existing recommendation and mutation API versions.
+
 ## 0.2.3 — 2026-12-28
 
 - Select Parsson at startup for Elasticsearch JSON-P lookups. Reuse Jackson parser buffers per thread for batch item reads.

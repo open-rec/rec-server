@@ -40,6 +40,9 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
     @Import("userFeatureMap")
     private Map<String, String> userFeatureMap;
 
+    @Export("rankFallback")
+    private Boolean rankFallback = false;
+
     @Export("rankItems")
     private List<ScoreResult> rankItems;
 
@@ -96,6 +99,7 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
             if (context.isWarmup())
                 throw new IllegalStateException("item rank failed during recommendation warmup", e);
             rankItems = combineItems;
+            rankFallback = true;
             log.warn("rank score failed with exception: {}", ExceptionUtils.getStackTrace(e));
         }
         log.info("{} with result size:{}", getName(), rankItems.size());

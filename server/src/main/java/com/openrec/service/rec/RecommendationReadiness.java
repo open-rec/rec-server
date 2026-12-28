@@ -152,6 +152,12 @@ public class RecommendationReadiness {
         return current == null ? action.get() : current.serve(action);
     }
 
+    public void requireReady(com.openrec.ab.ServingDecision decision) {
+        String route = decision.context().getTargetType() + ":" + decision.context().getRuntime();
+        if (!isReady() || (!decision.prepared() && readyGraphs.get(route) != decision.graph()))
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "recommendation is warming up");
+    }
+
     public void requireReady(RecommendReq request) {
         requireReady(request, graph(request));
     }

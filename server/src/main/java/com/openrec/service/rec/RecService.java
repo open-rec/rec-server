@@ -11,6 +11,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.openrec.aop.TimeCost;
+import com.openrec.ab.ServingDecision;
+import com.openrec.proto.biz.recommend.RecommendationContext;
 import com.openrec.graph.GraphConfig;
 import com.openrec.graph.GraphEngine;
 import com.openrec.graph.GraphPlan;
@@ -80,18 +82,23 @@ public class RecService {
 
     public RecommendRes execute(RecommendReq recommendReq, GraphPlan selectedGraphPlan,
         GraphTraceContext traceContext) {
-        return execute(recommendReq, selectedGraphPlan, traceContext, false, recommendDeadlineMillis, 0L);
+        return execute(recommendReq, selectedGraphPlan, traceContext, false, recommendDeadlineMillis, 0L, null);
     }
 
     public void probe(RecommendReq request, GraphPlan plan, String requestId, long deadlineMillis,
         long nodeTimeoutFloorMillis) {
         execute(request, plan,
             GraphTraceContext.create(requestId, request.getTargetType(), request.getScene(), "warmup", "warmup"), true,
-            deadlineMillis > 0 ? deadlineMillis : recommendDeadlineMillis, nodeTimeoutFloorMillis);
+            deadlineMillis > 0 ? deadlineMillis : recommendDeadlineMillis, nodeTimeoutFloorMillis, null);
+    }
+
+    public <T> RecommendRes<T> executeSelected(RecommendReq request, ServingDecision selected) {
+        return execute(request, selected.plan(), selected.trace(), false, recommendDeadlineMillis, 0L,
+            selected.context());
     }
 
     private RecommendRes execute(RecommendReq recommendReq, GraphPlan selectedGraphPlan, GraphTraceContext traceContext,
-        boolean warmup, long deadlineMillis, long nodeTimeoutFloorMillis) {
+        boolean warmup, long deadlineMillis, long nodeTimeoutFloorMillis, RecommendationContext context) {
         RecommendRes recommendRes = new RecommendRes();
         GraphEngine graphEngine = GraphEngine.getSessionGraphEngine(traceContext, graphTraceObserver);
         graphEngine.prepare(recommendReq);
@@ -99,6 +106,7 @@ public class RecService {
         if (recommendReq != null && recommendReq.getParams() != null) {
             recommendReq.getParams().forEach(graphEngine::addParam);
         }
+        graphEngine.addParam("_openrecPreview", context != null && "preview".equals(context.getSource()));
         graphEngine.execGraph(selectedGraphPlan, deadlineMillis, nodeTimeoutFloorMillis);
         List<ScoreResult> results = graphEngine.getResult();
         if (results == null) {
@@ -111,6 +119,13 @@ public class RecService {
                 "warmup requires candidates and successful graph nodes; statuses=" + graphEngine.getNodeStatuses());
         }
         recommendRes.setResults(results);
+        if (context != null) {
+            var statuses = graphEngine.getNodeStatuses().values();
+            context.setTimedOut(statuses.contains(NodeStatus.TIMED_OUT));
+            context.setDegraded(context.isTimedOut() || statuses.contains(NodeStatus.FAILED)
+                || statuses.contains(NodeStatus.CANCELLED) || Boolean.TRUE.equals(graphEngine.getData("rankFallback")));
+            recommendRes.setContext(context);
+        }
         if (recommendReq.isDebug()) {
             recommendRes.setRecallDiagnostics(recallDiagnostics(selectedGraphPlan, graphEngine));
             String entity = RecommendReq.TARGET_USER.equals(recommendReq.getTargetType()) ? "user" : "item";

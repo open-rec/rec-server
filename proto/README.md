@@ -7,7 +7,7 @@ loaders. It consists of serializable POJOs and enums without Spring or transport
 <dependency>
     <groupId>com.openrec</groupId>
     <artifactId>rec-proto</artifactId>
-    <version>0.2.3</version>
+    <version>0.2.5</version>
 </dependency>
 ```
 
