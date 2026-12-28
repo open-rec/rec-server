@@ -2,6 +2,7 @@
 
 ## 0.2.5 — 2026-12-29
 
+- Surface partial Elasticsearch bulk failures and add opt-in live Redis and Elasticsearch tests.
 - Route eligible item requests to pinned experiment graphs and return the actual assignment and trace context. Separate manual previews from ordinary traffic.
 - Record decisions and outcomes in a bounded Standalone buffer or the Cluster experiment topic. Preserve existing recommendation and mutation API versions.
 

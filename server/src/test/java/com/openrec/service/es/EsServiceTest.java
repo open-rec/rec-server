@@ -1,48 +1,57 @@
 package com.openrec.service.es;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 import org.apache.commons.lang3.tuple.Pair;
-import org.assertj.core.util.Lists;
 import org.junit.Test;
-import org.junit.Ignore;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.IfProfileValue;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import com.openrec.RecServer;
 import com.openrec.proto.model.VectorResult;
 
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
+
 @RunWith(SpringRunner.class)
 @SpringBootTest(classes = RecServer.class)
-@Ignore("requires a live Elasticsearch cluster; covered by unit tests with mocks")
+@IfProfileValue(name = "openrec.live.stores", value = "true")
 public class EsServiceTest {
-
-    private static final String TEST_INDEX_NAME = "test_vector_index";
-    private static final String TEST_INDEX_DEF = "{\n" + "  \"mappings\": {\n" + "    \"properties\": {\n"
-        + "      \"vector\": {\n" + "        \"type\": \"dense_vector\",\n" + "        \"dims\": 10,\n"
-        + "        \"index\": true,\n" + "        \"similarity\": \"l2_norm\"\n" + "      },\n" + "      \"id\": {\n"
-        + "        \"type\": \"keyword\"\n" + "      }\n" + "    }\n" + "  }\n" + "}";
-
-    private static final String TEST_QUERY = "{\n" + "  \"query\": {\n" + "    \"constant_score\": {\n"
-        + "      \"filter\": {\n" + "          \"terms\": {\n" + "            \"id\": [\"3\"]\n" + "          }\n"
-        + "      }\n" + "    }\n" + "  }\n" + "}";
-
     @Autowired
     private EsService esService;
+    @Autowired
+    private ElasticsearchClient client;
 
     @Test
-    public void test() throws IOException {
-        esService.createIndex(TEST_INDEX_NAME, TEST_INDEX_DEF);
-        List<Pair<Integer, Object>> bulkList = Lists.newArrayList();
-        for (int i = 0; i < 10; i++) {
-            bulkList.add(Pair.of(i, new VectorResult(String.valueOf(i), Arrays.asList(new Double[] {0.1, 0.2, 0.3}))));
+    public void checksPartialWritesAndSearchesAcceptedVectors() throws IOException {
+        String index = "openrec-vector-it-" + UUID.randomUUID();
+        String mapping = """
+            {"mappings":{"properties":{
+                "vector":{"type":"dense_vector","dims":3,"index":true,"similarity":"l2_norm"},
+                "id":{"type":"keyword"}
+            }}}
+            """;
+        assertTrue(esService.createIndex(index, mapping));
+        try {
+            var valid = new VectorResult("3", List.of(0.1, 0.2, 0.3));
+            var invalid = new VectorResult("4", List.of(0.1, 0.2));
+            IOException failure = assertThrows(IOException.class,
+                () -> esService.bulk(index, List.of(Pair.of(3, valid), Pair.of(4, invalid))));
+            assertTrue(failure.getMessage().contains("1/2"));
+            client.indices().refresh(r -> r.index(index));
+            var hits = esService.search(index, "{\"query\":{\"match_all\":{}}}", VectorResult.class).hits().hits();
+            assertEquals(1, hits.size());
+            assertEquals("3", hits.getFirst().id());
+        } finally {
+            esService.deleteIndex(index);
         }
-        esService.bulk(TEST_INDEX_NAME, bulkList);
-        esService.search(TEST_INDEX_NAME, TEST_QUERY, VectorResult.class);
-        esService.deleteIndex(TEST_INDEX_NAME);
     }
 }

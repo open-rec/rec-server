@@ -47,7 +47,14 @@ public class EsService {
             bulkReqBuilder.operations(
                 op -> op.index(i -> i.index(indexName).id(String.valueOf(doc.getLeft())).document(doc.getRight())));
         }
-        esClient.bulk(bulkReqBuilder.build());
+        var response = esClient.bulk(bulkReqBuilder.build());
+        if (response.errors()) {
+            var failed = response.items().stream().filter(item -> item.error() != null).toList();
+            String detail = failed.isEmpty() ? ""
+                : " (first failure: HTTP " + failed.getFirst().status() + ", " + failed.getFirst().error().type() + ")";
+            throw new IOException("Elasticsearch bulk write to " + indexName + " failed for " + failed.size() + "/"
+                + docs.size() + " operations" + detail);
+        }
     }
 
     public <T> SearchResponse<T> search(String indexName, String query, Class<T> clazz) throws IOException {

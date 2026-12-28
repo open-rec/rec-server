@@ -2,6 +2,8 @@ package com.openrec.service.es;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.BulkRequest;
+import co.elastic.clients.elasticsearch.core.BulkResponse;
+import co.elastic.clients.elasticsearch.core.bulk.OperationType;
 import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.indices.DeleteIndexRequest;
@@ -23,6 +25,23 @@ import static org.mockito.Mockito.*;
 public class EsServiceUnitTest {
 
     @Test
+    public void reportsPartialBulkFailureWithoutResendingAcceptedItems() throws IOException {
+        ElasticsearchClient client = mock(ElasticsearchClient.class);
+        var response = BulkResponse.of(b -> b.errors(true).took(1)
+            .items(i -> i.index("idx").id("1").operationType(OperationType.Index).status(201))
+            .items(i -> i.index("idx").id("2").operationType(OperationType.Index).status(400)
+                .error(e -> e.type("document_parsing_exception").reason("invalid vector"))));
+        when(client.bulk(any(BulkRequest.class))).thenReturn(response);
+        EsService service = new EsService();
+        ReflectionTestUtils.setField(service, "esClient", client);
+        IOException failure = org.junit.Assert.assertThrows(IOException.class,
+            () -> service.bulk("idx", Arrays.asList(Pair.of(1, "ok"), Pair.of(2, "bad"))));
+        assertTrue(failure.getMessage().contains("1/2"));
+        assertTrue(failure.getMessage().contains("document_parsing_exception"));
+        verify(client, times(1)).bulk(any(BulkRequest.class));
+    }
+
+    @Test
     public void existingIndexDeleteBulkAndSearchDelegateToClient() throws IOException {
         ElasticsearchClient client = mock(ElasticsearchClient.class);
         ElasticsearchIndicesClient indices = mock(ElasticsearchIndicesClient.class);
@@ -33,6 +52,7 @@ public class EsServiceUnitTest {
         assertTrue(service.createIndex("idx", "{}"));
         service.deleteIndex("idx");
         verify(indices).delete(any(DeleteIndexRequest.class));
+        when(client.bulk(any(BulkRequest.class))).thenReturn(mock(BulkResponse.class));
         service.bulk("idx", Arrays.asList(Pair.of(1, "one"), Pair.of(2, "two")));
         verify(client).bulk(argThat((BulkRequest request) -> request.operations().size() == 2));
 
