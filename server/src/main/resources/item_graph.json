@@ -63,7 +63,7 @@
       "clazz": "com.openrec.graph.node.item.BlackNode",
       "configClazz": "com.openrec.graph.config.FilterConfig",
       "open": true,
-      "timeout": 20,
+      "timeout": 100,
       "content": {
         "filterMap": {
           "dislike": {
@@ -236,7 +236,7 @@
       "clazz": "com.openrec.graph.node.item.OperationNode",
       "configClazz": "com.openrec.graph.config.OperationConfig",
       "open": true,
-      "timeout": 20,
+      "timeout": 100,
       "content": {
         "operationName": "WeightedChannelOperationRule",
         "diversifySlots": 0,

@@ -97,8 +97,9 @@ public class ControllerAndServiceUnitTest {
 
         AbExperimentService experiments = mock(AbExperimentService.class);
         RecommendController recommendController = new RecommendController();
-        ReflectionTestUtils.setField(recommendController, "readiness",
-            mock(com.openrec.service.rec.RecommendationReadiness.class));
+        var readiness = mock(com.openrec.service.rec.RecommendationReadiness.class);
+        when(readiness.serve(any())).thenCallRealMethod();
+        ReflectionTestUtils.setField(recommendController, "readiness", readiness);
         ReflectionTestUtils.setField(recommendController, "abExperimentService", experiments);
         ReflectionTestUtils.setField(recommendController, "apiMetricsService",
             new ApiMetricsService(new SimpleMeterRegistry()));

@@ -3,11 +3,9 @@ package com.openrec.service.push;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Map;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -16,7 +14,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import tools.jackson.databind.ObjectMapper;
 import com.openrec.proto.biz.push.EventReq;
 import com.openrec.proto.biz.push.ItemReq;
 import com.openrec.proto.biz.push.PushCmd;
@@ -31,14 +28,11 @@ public class PushRedisServiceTest {
     private RedisService redisService;
 
     private PushRedisService service;
-    private ObjectMapper objectMapper;
 
     @Before
     public void setUp() {
         service = new PushRedisService();
-        objectMapper = new ObjectMapper();
         ReflectionTestUtils.setField(service, "redisService", redisService);
-        ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
     }
 
     private Item item(String id, String scene, String pubTime) {
@@ -51,54 +45,34 @@ public class PushRedisServiceTest {
     }
 
     @Test
-    public void insertItemWritesEntityAndAddsItToNewIndex() {
+    public void upsertOnlyWritesLastRedisEntity() {
         Item newItem = item("item-1", "scene-1", "20");
-        when(redisService.getVs(Collections.singletonList("item:{item-1}")))
-            .thenReturn(Collections.singletonList(null));
-
-        ItemReq request = new ItemReq();
-        request.setCmd(PushCmd.INSERT);
-        request.setData(Collections.singletonList(newItem));
-        service.pushItem(request);
-
-        verify(redisService).addKvs(Collections.singletonMap("item:{item-1}", newItem));
-        verify(redisService).addZSets("new:{scene-1}", Collections.singletonMap("item-1", 20d));
-        verify(redisService, never()).removeZSetValues(eq("new:{scene-1}"), eq(Collections.singletonList("item-1")));
-    }
-
-    @Test
-    public void updateItemMovesNewIndexAndWritesJsonEntity() {
-        Item oldItem = item("item-1", "old-scene", "10");
-        Item newItem = item("item-1", "new-scene", "20");
-        Map oldValue = objectMapper.convertValue(oldItem, Map.class);
-        when(redisService.getVs(Collections.singletonList("item:{item-1}")))
-            .thenReturn(Collections.singletonList(oldValue));
-
         ItemReq request = new ItemReq();
         request.setCmd(PushCmd.UPDATE);
-        request.setData(Collections.singletonList(newItem));
+        request.setData(Arrays.asList(item("item-1", "old", "10"), newItem));
         service.pushItem(request);
-
-        verify(redisService).removeZSetValues("new:{old-scene}", Collections.singletonList("item-1"));
         verify(redisService).addKvs(Collections.singletonMap("item:{item-1}", newItem));
-        verify(redisService).addZSets("new:{new-scene}", Collections.singletonMap("item-1", 20d));
+        verify(redisService, never()).addZSets(org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyMap());
     }
 
     @Test
-    public void deleteItemCleansStoredAndRequestedScenes() {
-        Item oldItem = item("item-1", "old-scene", "10");
-        Item deleteItem = item("item-1", "request-scene", "10");
-        when(redisService.getVs(Collections.singletonList("item:{item-1}")))
-            .thenReturn(Collections.singletonList(objectMapper.convertValue(oldItem, Map.class)));
-
+    public void idOnlyDeleteRemovesEntity() {
         ItemReq request = new ItemReq();
         request.setCmd(PushCmd.DELETE);
-        request.setData(Collections.singletonList(deleteItem));
+        request.setData(Collections.singletonList(item("item-1", null, null)));
         service.pushItem(request);
-
-        verify(redisService).removeZSetValues("new:{old-scene}", Collections.singletonList("item-1"));
-        verify(redisService).removeZSetValues("new:{request-scene}", Collections.singletonList("item-1"));
         verify(redisService).removeKs(Collections.singletonList("item:{item-1}"));
+    }
+
+    @Test
+    public void standaloneAcceptsAnEntityWithoutPublicationTime() {
+        ItemReq request = new ItemReq();
+        Item entity = item("item-1", "home", null);
+        request.setData(Collections.singletonList(entity));
+        service.pushItem(request);
+        verify(redisService).addKvs(Collections.singletonMap("item:{item-1}", entity));
+        org.mockito.Mockito.verifyNoMoreInteractions(redisService);
     }
 
     @Test

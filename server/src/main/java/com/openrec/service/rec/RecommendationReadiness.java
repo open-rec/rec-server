@@ -5,9 +5,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +35,10 @@ public class RecommendationReadiness {
     private final long warmupNodeBudget;
     private final int requiredSuccesses;
     private final int maxAttempts;
+    private final int warmupRequests;
+    private final int warmupConcurrency;
+    private final int blockingThreads;
+    private final int successesPerSlot;
     private final String userId;
     private final String scene;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -49,18 +55,29 @@ public class RecommendationReadiness {
     private Map<String, GraphConfig> probedGraphs = Map.of();
     private Map<String, GraphPlan> probedPlans = Map.of();
     private boolean warmed;
+    private volatile RecommendationAdmission admission;
 
     public RecommendationReadiness(AbExperimentService experiments, RecService recommendations,
         @Value("${recommend.warmup.deadline-ms:10000}") long warmupDeadline,
         @Value("${recommend.warmup.node-timeout-ms:2000}") long warmupNodeBudget,
         @Value("${recommend.warmup.successes:3}") int requiredSuccesses,
         @Value("${recommend.warmup.max-attempts:20}") int maxAttempts,
-        @Value("${recommend.warmup.user-id:}") String userId,
-        @Value("${recommend.warmup.scene:scene_0}") String scene) {
+        @Value("${recommend.warmup.user-id:}") String userId, @Value("${recommend.warmup.scene:scene_0}") String scene,
+        @Value("${recommend.warmup.requests:1}") int warmupRequests,
+        @Value("${recommend.warmup.concurrency:1}") int warmupConcurrency,
+        @Value("${server.blocking.threads:32}") int blockingThreads) {
         if (warmupDeadline <= 0 || warmupNodeBudget <= 0 || requiredSuccesses < 1
             || maxAttempts < requiredSuccesses + 1) {
             throw new IllegalArgumentException("invalid recommendation warmup budgets");
         }
+        if (warmupRequests < 1 || warmupRequests > 1024 || warmupConcurrency < 1 || warmupConcurrency > 32
+            || warmupConcurrency > warmupRequests) {
+            throw new IllegalArgumentException("invalid recommendation warmup load");
+        }
+        this.blockingThreads = blockingThreads;
+        this.successesPerSlot = Math.ceilDiv(warmupRequests, warmupConcurrency);
+        this.warmupRequests = warmupRequests;
+        this.warmupConcurrency = warmupConcurrency;
         this.experiments = experiments;
         this.recommendations = recommendations;
         this.warmupDeadline = warmupDeadline;
@@ -129,6 +146,12 @@ public class RecommendationReadiness {
             && samples.stream().allMatch(sample -> readyGraphs.get(key(sample)) == graph(sample));
     }
 
+    /** Called only from a blocking API worker. A new publication gets an independent admission limit. */
+    public <T> T serve(Supplier<T> action) {
+        var current = admission;
+        return current == null ? action.get() : current.serve(action);
+    }
+
     public void requireReady(RecommendReq request) {
         requireReady(request, graph(request));
     }
@@ -140,10 +163,59 @@ public class RecommendationReadiness {
     }
 
     public Map<String, Object> status() {
-        return Map.of("ready", isReady(), "state", "READY".equals(state) && !isReady() ? "STALE" : state, "attempts",
-            attempts, "consecutiveSuccesses", consecutiveSuccesses, "requiredSuccesses", requiredSuccesses, "lastError",
-            lastError, "replayEpochSeconds", TimeUtil.replayEpochSeconds(), "warmedRoutes",
-            new ArrayList<>(readyGraphs.keySet()));
+        boolean ready = isReady();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ready", ready);
+        result.put("state", "READY".equals(state) && !ready ? "STALE" : state);
+        result.put("attempts", attempts);
+        result.put("consecutiveSuccesses", consecutiveSuccesses);
+        result.put("requiredSuccesses", requiredSuccesses);
+        result.put("lastError", lastError);
+        result.put("replayEpochSeconds", TimeUtil.replayEpochSeconds());
+        result.put("warmedRoutes", new ArrayList<>(readyGraphs.keySet()));
+        result.put("warmupRequests", warmupRequests);
+        result.put("warmupConcurrency", warmupConcurrency);
+        var current = admission;
+        result.put("admissionLimit", !ready ? 0 : current == null ? blockingThreads : current.limit());
+        return result;
+    }
+
+    // Share the budget across routes. A new graph must warm its own plan and connections.
+    // Verification uses the real node and request deadlines, including under concurrent load.
+    private void probeRoutes() throws Exception {
+        int count = Math.max(samples.size(), warmed ? warmupConcurrency : warmupRequests);
+        if (warmupConcurrency == 1) {
+            for (int index = 0; index < count; index++) {
+                if (Thread.currentThread().isInterrupted())
+                    throw new InterruptedException("recommendation warmup interrupted");
+                probe(index);
+            }
+            return;
+        }
+        try (var pool = Executors.newFixedThreadPool(warmupConcurrency,
+            Thread.ofPlatform().daemon().name("recommendation-probe-", 0).factory())) {
+            for (int start = 0; start < count; start += warmupConcurrency) {
+                List<Callable<Void>> batch = new ArrayList<>();
+                for (int i = start; i < Math.min(count, start + warmupConcurrency); i++) {
+                    int index = i;
+                    batch.add(() -> {
+                        probe(index);
+                        return null;
+                    });
+                }
+                // Drain the whole batch even on failure. Do not overlap retries or graph changes.
+                for (var result : pool.invokeAll(batch))
+                    result.get();
+            }
+        }
+    }
+
+    private void probe(int index) {
+        RecommendReq sample = samples.get(index % samples.size());
+        String route = key(sample);
+        recommendations.probe(sample, probedPlans.get(route),
+            "readiness-" + state.toLowerCase() + "-" + attempts + "-" + route + "-" + index,
+            warmed ? 0 : warmupDeadline, warmed ? 0 : warmupNodeBudget);
     }
 
     synchronized void tick() {
@@ -166,16 +238,14 @@ public class RecommendationReadiness {
                 consecutiveSuccesses = 0;
             }
             state = warmed ? "VERIFYING" : "WARMING";
-            for (RecommendReq sample : samples) {
-                recommendations.probe(sample, probedPlans.get(key(sample)),
-                    "readiness-" + state.toLowerCase() + "-" + attempts + "-" + key(sample),
-                    warmed ? 0 : warmupDeadline, warmed ? 0 : warmupNodeBudget);
-            }
+            probeRoutes();
             if (warmed) {
                 consecutiveSuccesses++;
                 if (consecutiveSuccesses >= requiredSuccesses
                     && samples.stream().allMatch(sample -> probedGraphs.get(key(sample)) == graph(sample))) {
                     readyGraphs = Map.copyOf(probedGraphs);
+                    admission = warmupConcurrency > 1 && warmupConcurrency < blockingThreads
+                        ? new RecommendationAdmission(warmupConcurrency, blockingThreads, successesPerSlot) : null;
                     state = "READY";
                 }
             } else {
@@ -184,6 +254,9 @@ public class RecommendationReadiness {
             }
             lastError = "";
             log.info("recommendation readiness: {}", status());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return;
         } catch (Exception error) {
             consecutiveSuccesses = 0;
             lastError = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();

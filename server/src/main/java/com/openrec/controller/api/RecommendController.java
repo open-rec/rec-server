@@ -45,28 +45,26 @@ public class RecommendController {
     @RequestMapping(value = {"/api/recommend/item"}, method = RequestMethod.POST)
     @ResponseBody
     public Mono<JsonRes<RecommendRes<Item>>> recommendItem(@RequestBody JsonReq<RecommendReq> recommendReq) {
-        prepareTarget(recommendReq.getBody(), RecommendReq.TARGET_ITEM);
-        readiness.requireReady(recommendReq.getBody());
-        String experiment = abExperimentService.resolve(recommendReq.getBody());
-        return blockingTaskExecutor.submit(() -> new JsonRes<>(apiMetricsService.recordRecommend(experiment, () -> {
-            readiness.requireReady(recommendReq.getBody());
-            return abExperimentService.execute(recommendReq.getBody(), recommendReq.getRequestId(),
-                selected -> readiness.requireReady(recommendReq.getBody(), selected));
-        })));
+        return recommendTarget(recommendReq, RecommendReq.TARGET_ITEM);
     }
 
     @Operation(summary = "用户推荐接口")
     @RequestMapping(value = {"/api/recommend/user"}, method = RequestMethod.POST)
     @ResponseBody
     public Mono<JsonRes<RecommendRes<User>>> recommendUser(@RequestBody JsonReq<RecommendReq> recommendReq) {
-        prepareTarget(recommendReq.getBody(), RecommendReq.TARGET_USER);
+        return recommendTarget(recommendReq, RecommendReq.TARGET_USER);
+    }
+
+    private <T> Mono<JsonRes<RecommendRes<T>>> recommendTarget(JsonReq<RecommendReq> recommendReq, String target) {
+        prepareTarget(recommendReq.getBody(), target);
         readiness.requireReady(recommendReq.getBody());
         String experiment = abExperimentService.resolve(recommendReq.getBody());
-        return blockingTaskExecutor.submit(() -> new JsonRes<>(apiMetricsService.recordRecommend(experiment, () -> {
-            readiness.requireReady(recommendReq.getBody());
-            return abExperimentService.execute(recommendReq.getBody(), recommendReq.getRequestId(),
-                selected -> readiness.requireReady(recommendReq.getBody(), selected));
-        })));
+        return blockingTaskExecutor
+            .submit(() -> new JsonRes<>(apiMetricsService.recordRecommend(experiment, () -> readiness.serve(() -> {
+                readiness.requireReady(recommendReq.getBody());
+                return abExperimentService.<T>execute(recommendReq.getBody(), recommendReq.getRequestId(),
+                    selected -> readiness.requireReady(recommendReq.getBody(), selected));
+            }))));
     }
 
     private static void prepareTarget(RecommendReq request, String targetType) {

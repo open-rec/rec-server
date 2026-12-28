@@ -2,6 +2,7 @@ package com.openrec.service.recall;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -9,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -21,6 +23,9 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import com.openrec.proto.model.ScoreResult;
 import com.openrec.service.es.EsService;
 
+import co.elastic.clients.elasticsearch._types.ElasticsearchException;
+import co.elastic.clients.elasticsearch._types.ErrorResponse;
+import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.json.JsonData;
@@ -40,6 +45,48 @@ public class RecallStoreUnitTest {
     }
 
     @Test
+    public void newSnapshotQueriesParseWithTheServingClient() {
+        var cursor = document("home", "last", null, 0.5);
+        cursor.setPublishTime(150L);
+        for (var after : Arrays.asList(null, cursor)) {
+            var query = ElasticsearchRecallStore.recentQuery("home", 100, 200, 10, after);
+            var request = SearchRequest.of(r -> r.index("new").withJson(new StringReader(query)));
+            assertEquals(List.of("item", "score", "publish_time"), request.source().filter().includes());
+            assertEquals(after == null ? 0 : 2, request.searchAfter().size());
+        }
+    }
+
+    @Test
+    public void standaloneReadsOnlyTheOfflineAlias() throws IOException {
+        EsService es = mock(EsService.class);
+        var store = elasticsearchStore(es);
+        var item = document("home", "offline", null, 0.9);
+        item.setPublishTime(150L);
+        when(es.search(eq("openrec-recall-new-active"), anyString(), eq(RecallDocument.class), eq("1000ms")))
+            .thenReturn(response(item, 1.0));
+        assertEquals(List.of("offline"), ids(store.newest("new", "home", 100, 200, 10)));
+        verify(es).search(eq("openrec-recall-new-active"), anyString(), eq(RecallDocument.class), eq("1000ms"));
+        org.mockito.Mockito.verifyNoMoreInteractions(es);
+    }
+
+    @Test
+    public void missingLiveIndexOnlyAllowsBootstrapBeforeFirstObservation() throws IOException {
+        EsService es = mock(EsService.class);
+        var reader = new ClusterNewItems(es, "example");
+        var missing = new ElasticsearchException("search",
+            ErrorResponse.of(r -> r.status(404).error(e -> e.type("index_not_found_exception").reason("missing"))));
+        var item = document("home", "bootstrap", null, 0.9);
+        item.setPublishTime(150L);
+        when(es.search(eq("snapshot"), anyString(), eq(RecallDocument.class), anyString()))
+            .thenReturn(response(item, 1.0)).thenReturn(response(List.of())).thenReturn(response(item, 1.0));
+        when(es.search(eq("example-new-live"), anyString(), eq(RecallDocument.class), anyString())).thenThrow(missing)
+            .thenReturn(response(List.of())).thenThrow(missing);
+        assertEquals(List.of("bootstrap"), ids(reader.newest("snapshot", "home", 100, 200, 10)));
+        assertEquals(List.of(), reader.newest("snapshot", "home", 100, 200, 10));
+        assertThrows(ElasticsearchException.class, () -> reader.newest("snapshot", "home", 100, 200, 10));
+    }
+
+    @Test
     public void elasticsearchUsesAlgorithmAliasesAndSceneFilters() throws IOException {
         EsService es = mock(EsService.class);
         ElasticsearchRecallStore store = elasticsearchStore(es);
@@ -51,12 +98,64 @@ public class RecallStoreUnitTest {
         verify(es).search(eq("openrec-recall-hot-active"), org.mockito.ArgumentMatchers.contains("scene-1"),
             eq(RecallDocument.class), eq("1000ms"));
 
-        SearchResponse<RecallDocument> newResponse = response(document("scene-1", "new-1", null, 0.75), 1.0);
+        RecallDocument original = document("scene-1", "new-1", null, 0.75);
+        original.setPublishTime(150L);
+        SearchResponse<RecallDocument> newResponse = response(original, 1.0);
+        RecallDocument article = document("scene-1", "live", null, 0);
+        article.setPublishTime(190L);
+        ReflectionTestUtils.setField(store, "clusterNewItems", new ClusterNewItems(es, "openrec-recall"));
+        SearchResponse<RecallDocument> live = SearchResponse.of(r -> r.took(1).timedOut(false)
+            .shards(sh -> sh.total(1).successful(1).failed(0))
+            .hits(h -> h.hits(hit -> hit.index("idx").id("live").source(article)))
+            .aggregations("overrides", agg -> agg.filter(f -> f.docCount(1).aggregations("ids",
+                ids -> ids.sterms(t -> t
+                    .buckets(b -> b.array(List.of(co.elastic.clients.elasticsearch._types.aggregations.StringTermsBucket
+                        .of(bucket -> bucket.key("new-1").docCount(1))))))))));
+        when(es.search(eq("openrec-recall-new-live"), anyString(), eq(RecallDocument.class), eq("1000ms")))
+            .thenReturn(live);
         when(es.search(eq("openrec-recall-new-active"), anyString(), eq(RecallDocument.class), eq("1000ms")))
             .thenReturn(newResponse);
-        assertEquals(0.75, store.newest("new", "scene-1", 100, 200, 10).get(0).getScore(), 0.000001);
+        List<ScoreResult> result = store.newest("new", "scene-1", 100, 200, 10);
+        assertEquals(List.of("live"), ids(result));
+        assertEquals(0.9, result.getFirst().getScore(), 0.000001);
         verify(es).search(eq("openrec-recall-new-active"), org.mockito.ArgumentMatchers.contains("publish_time"),
             eq(RecallDocument.class), eq("1000ms"));
+    }
+
+    @Test
+    public void olderLiveItemDoesNotHideNextPageWhenFirstPageIsMasked() throws IOException {
+        EsService es = mock(EsService.class);
+        var store = elasticsearchStore(es);
+        var page = java.util.stream.IntStream.range(0, 33).mapToObj(i -> {
+            var item = document("scene", "old-" + i, "old-" + i, 0.9);
+            item.setPublishTime(190L - i);
+            return item;
+        }).toList();
+        var buckets = page.stream().map(item -> co.elastic.clients.elasticsearch._types.aggregations.StringTermsBucket
+            .of(bucket -> bucket.key(item.getItem()).docCount(1))).toList();
+        var fallback = document("scene", "fallback", null, 0.8);
+        fallback.setPublishTime(150L);
+        var older = document("scene", "older", null, 0.1);
+        older.setPublishTime(110L);
+        ReflectionTestUtils.setField(store, "clusterNewItems", new ClusterNewItems(es, "openrec-recall"));
+        when(es.search(eq("openrec-recall-new-active"), anyString(), eq(RecallDocument.class), anyString()))
+            .thenReturn(response(page));
+        when(es.search(eq("idx"), anyString(), eq(RecallDocument.class), anyString()))
+            .thenReturn(response(fallback, 1.0));
+        SearchResponse<RecallDocument> live = SearchResponse.of(r -> r.took(1).timedOut(false)
+            .shards(sh -> sh.total(1).successful(1).failed(0))
+            .hits(h -> h.hits(hit -> hit.index("idx").id("older").source(older)))
+            .aggregations("overrides", agg -> agg.filter(
+                f -> f.docCount(33).aggregations("ids", ids -> ids.sterms(t -> t.buckets(b -> b.array(buckets)))))));
+        SearchResponse<RecallDocument> empty = SearchResponse.of(r -> r.took(1).timedOut(false)
+            .shards(sh -> sh.total(1).successful(1).failed(0)).hits(h -> h.hits(List.of()))
+            .aggregations("overrides", agg -> agg.filter(
+                f -> f.docCount(0).aggregations("ids", ids -> ids.sterms(t -> t.buckets(b -> b.array(List.of())))))));
+        when(es.search(eq("openrec-recall-new-live"), anyString(), eq(RecallDocument.class), anyString()))
+            .thenReturn(live).thenReturn(empty);
+        assertEquals(List.of("fallback"), ids(store.newest("new", "scene", 100, 200, 1)));
+        verify(es).search(eq("idx"), org.mockito.ArgumentMatchers.contains("search_after"), eq(RecallDocument.class),
+            anyString());
     }
 
     @Test

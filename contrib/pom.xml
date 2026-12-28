@@ -3,7 +3,7 @@
     <parent>
         <artifactId>rec-server</artifactId>
         <groupId>com.openrec</groupId>
-        <version>0.2.2</version>
+        <version>0.2.3</version>
     </parent>
     <modelVersion>4.0.0</modelVersion>
     <artifactId>rec-contrib</artifactId>
@@ -38,7 +38,7 @@
                     <archive>
                         <manifestEntries>
                             <Plugin-Id>contrib-plugins</Plugin-Id>
-                            <Plugin-Version>0.2.2</Plugin-Version>
+                            <Plugin-Version>0.2.3</Plugin-Version>
                         </manifestEntries>
                     </archive>
                 </configuration>

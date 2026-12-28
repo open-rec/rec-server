@@ -10,6 +10,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.concurrent.CompletableFuture;
 import org.springframework.kafka.support.SendResult;
 
+import java.io.IOException;
+import java.util.Properties;
 import java.util.concurrent.TimeoutException;
 
 import static org.junit.Assert.*;
@@ -18,6 +20,17 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.*;
 
 public class KafkaServiceUnitTest {
+    @Test
+    public void clusterAcknowledgesEachRecordWithoutWaitingToFillABatch() throws IOException {
+        Properties settings = new Properties();
+        try (var stream = getClass().getResourceAsStream("/application-cluster.properties")) {
+            assertNotNull(stream);
+            settings.load(stream);
+        }
+        assertEquals("all", settings.getProperty("spring.kafka.producer.acks"));
+        assertEquals("0", settings.getProperty("spring.kafka.producer.properties.linger.ms"));
+    }
+
     @Test
     public void serializesEachDomainObjectToItsTopic() {
         KafkaTemplate<String, String> template = mock(KafkaTemplate.class);

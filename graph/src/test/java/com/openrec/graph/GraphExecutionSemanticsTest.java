@@ -7,20 +7,88 @@ import static org.junit.Assert.fail;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
 
 import org.junit.Test;
 
 import com.openrec.graph.config.NodeConfig;
 import com.openrec.graph.node.AbstractSyncNode;
 import com.openrec.graph.node.FailurePolicy;
+import com.openrec.graph.node.InlineNode;
 import com.openrec.graph.node.NodeStatus;
 import com.openrec.graph.tools.anno.Export;
 
 public class GraphExecutionSemanticsTest {
 
     @Test
-    public void finishedNodesReleaseTheirTimeoutsBeforeReturning() {
-        int before = GraphEngine.pendingTimeoutCount();
+    public void inlineExecutionIsOptInAndStillUsesNormalPublicationAndFailureRules() {
+        GraphEngine engine = GraphEngine.getSessionGraphEngine();
+        engine.execGraph(GraphPlan.compile(graph(node("inline", LocalNode.class, FailurePolicy.CONTINUE),
+            node("async", WorkerNode.class, FailurePolicy.CONTINUE),
+            node("broken", BrokenLocalNode.class, FailurePolicy.CONTINUE))), 2000L);
+        assertEquals(Thread.currentThread(), engine.getData("inline"));
+        assertTrue(engine.getData("async") instanceof Thread && engine.getData("async") != Thread.currentThread());
+        assertEquals(NodeStatus.FAILED, engine.getNodeStatuses().get("broken"));
+        assertNull(engine.getData("broken"));
+    }
+
+    @Test
+    public void lateInlineWorkCannotCommit() {
+        NodeConfig<Object> config = node("late", LateLocalNode.class, FailurePolicy.CONTINUE);
+        config.setTimeout(5);
+        GraphEngine engine = GraphEngine.getSessionGraphEngine();
+        engine.execGraph(GraphPlan.compile(graph(config)), 2000L);
+        assertEquals(NodeStatus.TIMED_OUT, engine.getNodeStatuses().get("late"));
+        assertNull(engine.getData("late"));
+    }
+
+    public static class WorkerNode extends AbstractSyncNode<Object> {
+        public WorkerNode(NodeConfig config) {
+            super(config);
+        }
+
+        @Override
+        public void run(GraphContext context) {
+            context.addData(getName(), Thread.currentThread());
+        }
+    }
+
+    public static class LocalNode extends WorkerNode implements InlineNode {
+        public LocalNode(NodeConfig config) {
+            super(config);
+        }
+    }
+
+    public static class BrokenLocalNode extends LocalNode {
+        public BrokenLocalNode(NodeConfig config) {
+            super(config);
+        }
+
+        @Override
+        public void run(GraphContext context) {
+            super.run(context);
+            throw new IllegalStateException("broken");
+        }
+    }
+
+    public static class LateLocalNode extends LocalNode {
+        public LateLocalNode(NodeConfig config) {
+            super(config);
+        }
+
+        @Override
+        public void run(GraphContext context) {
+            super.run(context);
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(30);
+            while (System.nanoTime() < until)
+                Thread.onSpinWait();
+        }
+    }
+
+    @Test
+    public void finishedNodesDoNotWaitForUnusedTimeoutBudgets() {
         GraphPlan plan = GraphPlan.compile(graph(node("fast", SuccessfulNode.class, FailurePolicy.CONTINUE),
             node("slow", SlowExportNode.class, FailurePolicy.CONTINUE),
             node("failure", FailingNode.class, FailurePolicy.CONTINUE)));
@@ -29,7 +97,7 @@ public class GraphExecutionSemanticsTest {
         assertEquals(NodeStatus.SUCCESS, engine.getNodeStatuses().get("fast"));
         assertEquals(NodeStatus.SUCCESS, engine.getNodeStatuses().get("slow"));
         assertEquals(NodeStatus.FAILED, engine.getNodeStatuses().get("failure"));
-        assertTrue(GraphEngine.pendingTimeoutCount() <= before);
+        assertTrue(engine.getTrace().getDurationMillis() < 5000);
     }
 
     @Test
@@ -44,6 +112,64 @@ public class GraphExecutionSemanticsTest {
         GraphEngine normal = GraphEngine.getSessionGraphEngine();
         normal.execGraph(plan, 2000L);
         assertEquals(NodeStatus.TIMED_OUT, normal.getNodeStatuses().get("slow"));
+    }
+
+    @Test(timeout = 6000)
+    public void slowTimeoutCleanupCannotDelayAnotherRequest() throws Exception {
+        BlockingCleanup.entered = new CountDownLatch(1);
+        BlockingCleanup.release = new CountDownLatch(1);
+        var first = GraphPlan.compile(graph(node("slow", BlockingCleanup.class, FailurePolicy.CONTINUE)));
+        var second = GraphPlan.compile(graph(node("other", WaitingNode.class, FailurePolicy.CONTINUE)));
+        var blocked = CompletableFuture.runAsync(() -> GraphEngine.getSessionGraphEngine().execGraph(first, 30));
+        try {
+            assertTrue(BlockingCleanup.entered.await(2, TimeUnit.SECONDS));
+            var independent = CompletableFuture.supplyAsync(() -> {
+                GraphEngine engine = GraphEngine.getSessionGraphEngine();
+                engine.execGraph(second, 40);
+                return engine.getNodeStatuses().get("other");
+            });
+            assertEquals(NodeStatus.TIMED_OUT, independent.get(1, TimeUnit.SECONDS));
+        } finally {
+            BlockingCleanup.release.countDown();
+            blocked.get(2, TimeUnit.SECONDS);
+        }
+    }
+
+    public static class WaitingNode extends AbstractSyncNode<Object> {
+        public WaitingNode(NodeConfig config) {
+            super(config);
+        }
+
+        @Override
+        public void run(GraphContext context) {
+            try {
+                BlockingCleanup.release.await(4, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    public static class BlockingCleanup extends WaitingNode {
+        static CountDownLatch entered;
+        static CountDownLatch release;
+
+        public BlockingCleanup(NodeConfig config) {
+            super(config);
+        }
+
+        @Override
+        public void complete(NodeStatus status) {
+            if (status == NodeStatus.TIMED_OUT) {
+                entered.countDown();
+                try {
+                    release.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            super.complete(status);
+        }
     }
 
     @Test

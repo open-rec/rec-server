@@ -42,7 +42,13 @@ public class EmbeddingRecallIntegrationTest {
         ReflectionTestUtils.setField(esConfig, "user", "elastic");
         ReflectionTestUtils.setField(esConfig, "password",
             System.getenv().getOrDefault("ELASTIC_PASSWORD", "openrec-es-password"));
-        ElasticsearchClient es = esConfig.esClient();
+        try (var transport = esConfig.esTransport()) {
+            verifyEmbeddingRecall(esConfig.esClient(transport), documents, scene, index);
+        }
+    }
+
+    private void verifyEmbeddingRecall(ElasticsearchClient es, JsonArray documents, String scene, String index)
+        throws Exception {
         try {
             es.indices().create(i -> i.index(index).mappings(m -> m.properties("id", p -> p.keyword(k -> k))
                 .properties("vector", p -> p.denseVector(v -> v.dims(1024).index(true).similarity("cosine")))));
@@ -94,7 +100,6 @@ public class EmbeddingRecallIntegrationTest {
                 otherScene.stream().map(ScoreResult::getId).toList());
         } finally {
             es.indices().delete(i -> i.index(index));
-            es._transport().close();
         }
     }
 }

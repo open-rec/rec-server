@@ -2,14 +2,14 @@ package com.openrec.service.push;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
-import tools.jackson.databind.ObjectMapper;
-
+import com.openrec.proto.biz.push.AbstractPushReq;
 import com.openrec.proto.biz.push.EventReq;
 import com.openrec.proto.biz.push.ItemReq;
 import com.openrec.proto.biz.push.PushCmd;
@@ -20,81 +20,34 @@ import com.openrec.proto.model.User;
 import com.openrec.service.redis.RedisService;
 
 @Service
+@Profile("standalone")
 public class PushRedisService implements PushService {
 
-    private String USER_KEY = "user:{%s}";
-    private String ITEM_KEY = "item:{%s}";
-    private String EVENT_KEY = "event:{%s}:%s:%s";
-
-    private String NEW_KEY = "new:{%s}";
+    private static final String USER_KEY = "user:{%s}";
+    private static final String ITEM_KEY = "item:{%s}";
+    private static final String EVENT_KEY = "event:{%s}:%s:%s";
 
     @Autowired
     private RedisService redisService;
 
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    private List<String> itemKeys(List<Item> items) {
-        return items.stream().map(item -> String.format(ITEM_KEY, item.getId())).collect(Collectors.toList());
-    }
-
-    private List<Item> loadStoredItems(List<Item> items) {
-        return redisService.getVs(itemKeys(items)).stream().filter(Objects::nonNull)
-            .map(value -> objectMapper.convertValue(value, Item.class)).collect(Collectors.toList());
-    }
-
-    private void removeFromNewIndexes(List<Item> items) {
-        Map<String, List<String>> itemsByScene =
-            items.stream().filter(item -> item != null && item.getScene() != null && item.getId() != null)
-                .collect(Collectors.groupingBy(Item::getScene, Collectors.mapping(Item::getId, Collectors.toList())));
-        for (Map.Entry<String, List<String>> entry : itemsByScene.entrySet()) {
-            redisService.removeZSetValues(String.format(NEW_KEY, entry.getKey()), entry.getValue());
-        }
+    @Override
+    public void pushItem(ItemReq request) {
+        writeEntities(request, ITEM_KEY, Item::getId);
     }
 
     @Override
-    public void pushItem(ItemReq itemReq) {
-        List<Item> items = PushValidation.records(itemReq);
-        if (itemReq.getCmd() == PushCmd.INSERT || itemReq.getCmd() == PushCmd.UPDATE) {
-            for (Item item : items) {
-                try {
-                    if (!Double.isFinite(Double.parseDouble(item.getPubTime())))
-                        throw PushValidation.invalid("invalid item publication time");
-                } catch (NumberFormatException | NullPointerException error) {
-                    throw PushValidation.invalid("invalid item publication time");
-                }
-            }
-            items =
-                List.copyOf(items.stream().collect(Collectors.toMap(Item::getId, item -> item, (a, b) -> b)).values());
-            // Remove the previous membership first. This also handles an item moving to another
-            // scene or changing its publication time without leaving a stale entry behind.
-            removeFromNewIndexes(loadStoredItems(items));
-            redisService.addKvs(
-                items.stream().collect(Collectors.toMap(item -> String.format(ITEM_KEY, item.getId()), item -> item)));
-
-            Map<String, Map<String, Double>> newItemMap =
-                items.stream().collect(Collectors.groupingBy(item -> String.format(NEW_KEY, item.getScene()),
-                    Collectors.toMap(item -> item.getId(), item -> Double.valueOf(item.getPubTime()))));
-            for (Map.Entry<String, Map<String, Double>> itemEventEntry : newItemMap.entrySet()) {
-                redisService.addZSets(itemEventEntry.getKey(), itemEventEntry.getValue());
-            }
-        } else if (itemReq.getCmd() == PushCmd.DELETE) {
-            removeFromNewIndexes(loadStoredItems(items));
-            // Fall back to the scene carried by the delete request when the entity is already gone.
-            removeFromNewIndexes(items);
-            redisService.removeKs(itemKeys(items));
-        }
+    public void pushUser(UserReq request) {
+        writeEntities(request, USER_KEY, User::getId);
     }
 
-    @Override
-    public void pushUser(UserReq userReq) {
-        List<User> users = PushValidation.records(userReq);
-        if (userReq.getCmd() == PushCmd.INSERT || userReq.getCmd() == PushCmd.UPDATE) {
-            redisService.addKvs(users.stream()
-                .collect(Collectors.toMap(user -> String.format(USER_KEY, user.getId()), user -> user, (a, b) -> b)));
-        } else if (userReq.getCmd() == PushCmd.DELETE) {
-            redisService.removeKs(
-                users.stream().map(user -> String.format(USER_KEY, user.getId())).collect(Collectors.toList()));
+    private <T> void writeEntities(AbstractPushReq<T> request, String pattern, Function<T, String> id) {
+        List<T> records = PushValidation.records(request);
+        Map<String, Object> values = records.stream().collect(
+            Collectors.toMap(record -> String.format(pattern, id.apply(record)), record -> record, (a, b) -> b));
+        if (request.getCmd() == PushCmd.DELETE) {
+            redisService.removeKs(List.copyOf(values.keySet()));
+        } else {
+            redisService.addKvs(values);
         }
     }
 

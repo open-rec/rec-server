@@ -1,5 +1,6 @@
 package com.openrec.service.recall;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -38,6 +39,9 @@ public class ElasticsearchRecallStore implements RecallStore {
     @Autowired
     private EsService esService;
 
+    @Autowired(required = false)
+    private ClusterNewItems clusterNewItems;
+
     @Value("${recall.elasticsearch.index-prefix:openrec-recall}")
     private String indexPrefix;
 
@@ -57,12 +61,37 @@ public class ElasticsearchRecallStore implements RecallStore {
 
     @Override
     public List<ScoreResult> newest(String tableName, String scene, long startTime, long endTime, int size) {
-        String query = String.format(
-            "{\"query\":{\"bool\":{\"filter\":["
-                + "{\"term\":{\"scene\":%s}},{\"range\":{\"publish_time\":{\"gte\":%d,\"lte\":%d}}}]}},"
-                + "\"sort\":[{\"score\":\"desc\"},{\"item\":\"asc\"}],\"size\":%d}",
-            JsonUtil.objToJson(scene), startTime, endTime, size);
-        return scoredItems(search(tableName, query, "1000ms"), false);
+        if (size <= 0 || endTime < startTime) {
+            return List.of();
+        }
+        if (clusterNewItems != null && "new".equals(tableName)) {
+            try {
+                return clusterNewItems.newest(alias(tableName), scene, startTime, endTime, size);
+            } catch (IOException error) {
+                throw new IllegalStateException("Elasticsearch new item recall failed", error);
+            }
+        }
+        String query = "new".equals(tableName) ? recentQuery(scene, startTime, endTime, size, null) : """
+            {"query":{"bool":{"filter":[{"term":{"scene":%s}},{"range":{"publish_time":{"gte":%d,"lte":%d}}}]}},
+             "sort":[{"score":"desc"},{"item":"asc"}],"size":%d}
+            """.formatted(JsonUtil.objToJson(scene), startTime, endTime, size);
+        var response = search(tableName, query, "1000ms");
+        if (response.timedOut() || response.shards().failed().intValue() != 0) {
+            throw new IllegalStateException("Incomplete new item index response");
+        }
+        return scoredItems(response, false);
+    }
+
+    static String recentQuery(String scene, long start, long end, int size, RecallDocument after) {
+        String cursor = after == null ? ""
+            : ",\"search_after\":" + JsonUtil.objToJson(List.of(after.getPublishTime(), after.getItem()));
+        // Older snapshots have no expiry. Zero also means there is no expiry.
+        return """
+            {"_source":{"includes":["item","score","publish_time"]},
+             "query":{"bool":{"filter":[{"term":{"scene":%s}},{"range":{"publish_time":{"gte":%d,"lte":%d}}}],
+             "must_not":[{"range":{"expire_time":{"gt":0,"lte":%d}}}]}},
+             "sort":[{"publish_time":"desc"},{"item":"asc"}],"size":%d%s}
+            """.formatted(JsonUtil.objToJson(scene), start, end, end, size, cursor);
     }
 
     @Override

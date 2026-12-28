@@ -11,10 +11,13 @@ import java.util.Map;
 import java.util.LinkedHashMap;
 
 import org.junit.Assert;
+import com.openrec.config.AppConfig;
 import com.openrec.config.RedisConfig;
 import com.openrec.proto.model.Item;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.serializer.RedisSerializer;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.core.util.JsonRecyclerPools;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.Before;
 import org.junit.Test;
@@ -61,7 +64,11 @@ public class RedisServiceUnitTest {
         RedisConfig config = new RedisConfig();
         RedisConnectionFactory connection = org.mockito.Mockito.mock(RedisConnectionFactory.class);
         RedisSerializer writer = config.redisJsonTemplate(connection).getValueSerializer();
-        RedisSerializer reader = config.redisItemTemplate(connection, new ObjectMapper()).getValueSerializer();
+        var builder = JsonFactory.builder();
+        new AppConfig().jsonBufferRecycling().customize(builder);
+        Assert.assertSame(JsonRecyclerPools.threadLocalPool(), builder.recyclerPool());
+        RedisSerializer reader =
+            config.redisItemTemplate(connection, new ObjectMapper(builder.build())).getValueSerializer();
         Map<String, Object> record =
             Map.of("id", "item-1", "status", 1, "scene", "scene-1", "extFields", Map.of("lang", "en"), "tags", "a,b");
         Item item = (Item)reader.deserialize(writer.serialize(record));
@@ -89,14 +96,14 @@ public class RedisServiceUnitTest {
         when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
         List<String> members = java.util.Arrays.asList("item-1", "item-2");
 
-        service.removeZSetValues("new:{scene-1}", members);
+        service.removeZSetValues("event:{user-1}:scene-1:click", members);
 
-        verify(zSetOperations).remove("new:{scene-1}", "item-1", "item-2");
+        verify(zSetOperations).remove("event:{user-1}:scene-1:click", "item-1", "item-2");
     }
 
     @Test
     public void ignoresEmptySortedSetRemoval() {
-        service.removeZSetValues("new:{scene-1}", Collections.emptyList());
+        service.removeZSetValues("event:{user-1}:scene-1:click", Collections.emptyList());
 
         verify(redisTemplate, never()).opsForZSet();
     }

@@ -25,8 +25,18 @@ List<MyResult> result = engine.getResult();
 `GraphEngine` is stateful and must not be shared between requests. `GraphPlan` is immutable and may
 be reused. The older `buildGraph(...)` followed by `execGraph()` API remains available.
 
-`destroy()` clears only request-scoped state. Worker and timeout executors are shared by all
-engine instances and use daemon threads. JDK 21 virtual threads are the default for node execution.
+`destroy()` clears only request-scoped state. Engines share the worker executor.
+JDK 21 virtual threads are the default for node execution. Each request waits for
+its own nearest deadline. Queue time consumes the node budget. Workers check expiry
+before starting and before committing output. Cancellation marks the node terminal
+before interrupting the task asynchronously, so slow client cleanup cannot hold a
+shared timer thread.
+
+A node can implement `InlineNode` to run on the graph caller. Use this only for
+constant-time, request-local work. The built-in item graph uses it to copy the user ID
+and prepare the empty item-feature slot. Inline work still uses the same input snapshot,
+output commit, deadline checks, failure policies and traces. The caller cannot interrupt
+it independently. Remove the marker before adding any I/O, blocking or variable-size work.
 
 ## Worker selection
 

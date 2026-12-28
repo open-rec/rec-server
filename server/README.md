@@ -97,8 +97,8 @@ Build from the repository root, then launch with the desired profile:
 
 ```shell
 mvn clean package -DskipTests
-java -Dopenrec.operation.plugin="$PWD/contrib/target/rec-contrib-0.2.2.jar" \
-  -jar server/target/rec-server-0.2.2.jar \
+java -Dopenrec.operation.plugin="$PWD/contrib/target/rec-contrib-0.2.3.jar" \
+  -jar server/target/rec-server-0.2.3.jar \
   --spring.profiles.active=standalone
 ```
 

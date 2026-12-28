@@ -52,7 +52,8 @@ public class GraphTraceService implements GraphTraceObserver {
             DistributionSummary.builder("openrec_graph_node_output_items").tags("target", target, "node", type)
                 .register(registry).record(node.getOutputCount());
         }
-        log.info("graph_trace={}", JsonUtil.objToJson(trace));
+        if (log.isInfoEnabled())
+            log.info("graph_trace={}", JsonUtil.objToJson(trace));
     }
 
     private static String safe(String value) {

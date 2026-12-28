@@ -8,7 +8,6 @@ import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.slf4j.MDC;
-import org.springframework.core.DefaultParameterNameDiscoverer;
 import org.springframework.stereotype.Component;
 
 import com.openrec.proto.JsonReq;
@@ -42,22 +41,21 @@ public class ApiDecorator {
         String clazz = joinPoint.getTarget().getClass().getName();
         Method method = ((MethodSignature)joinPoint.getSignature()).getMethod();
         String methodName = method.getName();
-        DefaultParameterNameDiscoverer paramDiscoverer = new DefaultParameterNameDiscoverer();
-        String[] params = paramDiscoverer.getParameterNames(method);
         Object[] args = joinPoint.getArgs();
         setRequestIdByParams(args);
 
         Object res = joinPoint.proceed(args);
         String requestId = MDC.get(REQUEST_ID);
-        String request = JsonUtil.objToJson(args);
+        String request = log.isDebugEnabled() ? JsonUtil.objToJson(args) : null;
         if (res instanceof Mono) {
             MDC.remove(REQUEST_ID);
             return ((Mono<?>)res)
                 .doOnSuccess(response -> logReactive(clazz, methodName, request, response, requestId, start))
-                .doOnError(error -> logReactiveError(clazz, methodName, request, error, requestId, start));
+                .doOnError(error -> logReactiveError(clazz, methodName, error, requestId, start));
         }
-        log.info("API-{}:{} access with request:{}, response:{}, cost time:{}", clazz, methodName, request,
-            JsonUtil.objToJson(res), System.currentTimeMillis() - start);
+        if (log.isDebugEnabled())
+            log.debug("API-{}:{} access with request:{}, response:{}, cost time:{}", clazz, methodName, request,
+                JsonUtil.objToJson(res), System.currentTimeMillis() - start);
         return res;
     }
 
@@ -65,19 +63,18 @@ public class ApiDecorator {
         long start) {
         try {
             MDC.put(REQUEST_ID, requestId);
-            log.info("API-{}:{} access with request:{}, response:{}, cost time:{}", clazz, methodName, request,
-                JsonUtil.objToJson(response), System.currentTimeMillis() - start);
+            if (log.isDebugEnabled())
+                log.debug("API-{}:{} access with request:{}, response:{}, cost time:{}", clazz, methodName, request,
+                    JsonUtil.objToJson(response), System.currentTimeMillis() - start);
         } finally {
             MDC.remove(REQUEST_ID);
         }
     }
 
-    private void logReactiveError(String clazz, String methodName, String request, Throwable error, String requestId,
-        long start) {
+    private void logReactiveError(String clazz, String methodName, Throwable error, String requestId, long start) {
         try {
             MDC.put(REQUEST_ID, requestId);
-            log.warn("API-{}:{} access with request:{} failed, cost time:{}", clazz, methodName, request,
-                System.currentTimeMillis() - start, error);
+            log.warn("API-{}:{} failed, cost time:{}", clazz, methodName, System.currentTimeMillis() - start, error);
         } finally {
             MDC.remove(REQUEST_ID);
         }

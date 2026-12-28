@@ -11,6 +11,7 @@ import org.elasticsearch.client.RestClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.json.jackson.JacksonJsonpMapper;
@@ -39,11 +40,14 @@ public class EsConfig {
     @Value("${es.max-connections:24}")
     private int maxConnections = 24;
 
-    @Bean
-    public ElasticsearchClient esClient() {
+    // Register the transport before probing ES so a failed context refresh also stops its I/O threads.
+    @Bean(destroyMethod = "close")
+    @Lazy
+    public ElasticsearchTransport esTransport() {
         SSLFactory sslFactory = SSLFactory.builder().withUnsafeTrustMaterial().withUnsafeHostnameVerifier().build();
         CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
         credentialsProvider.setCredentials(AuthScope.ANY, new UsernamePasswordCredentials(user, password));
+        JacksonJsonpMapper mapper = new JacksonJsonpMapper();
         RestClient restClient =
             RestClient.builder(new HttpHost(host, port, "https"))
                 .setHttpClientConfigCallback(httpAsyncClientBuilder -> httpAsyncClientBuilder
@@ -51,13 +55,13 @@ public class EsConfig {
                     .setDefaultCredentialsProvider(credentialsProvider).setSSLContext(sslFactory.getSslContext())
                     .setSSLHostnameVerifier(sslFactory.getHostnameVerifier()))
                 .build();
-        ElasticsearchTransport transport = new RestClientTransport(restClient, new JacksonJsonpMapper());
+        return new RestClientTransport(restClient, mapper);
+    }
+
+    @Bean
+    public ElasticsearchClient esClient(ElasticsearchTransport transport) throws IOException {
         ElasticsearchClient esClient = new ElasticsearchClient(transport);
-        try {
-            log.info("elasticsearch cluster info:{}", esClient.info().toString());
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+        log.info("elasticsearch cluster info:{}", esClient.info());
         return esClient;
     }
 }

@@ -1,15 +1,12 @@
 package com.openrec.graph.node.item;
 
-import com.openrec.graph.node.*;
-
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.config.NodeConfig;
-
-import lombok.extern.slf4j.Slf4j;
+import com.openrec.graph.node.AbstractSyncNode;
+import com.openrec.graph.node.InlineNode;
 
 /** Independent item-feature preparation node reserved for the ranking stage. */
-@Slf4j
-public class ItemFeatureNode extends AbstractSyncNode<Void> {
+public class ItemFeatureNode extends AbstractSyncNode<Void> implements InlineNode {
 
     public ItemFeatureNode(NodeConfig nodeConfig) {
         super(nodeConfig);

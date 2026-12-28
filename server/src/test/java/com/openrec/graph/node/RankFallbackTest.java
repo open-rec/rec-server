@@ -46,6 +46,37 @@ public class RankFallbackTest {
         assertEquals(1d, fallback.getScore(), 0d);
     }
 
+    @Test
+    public void rankFailureBlocksWarmupButKeepsTheLiveFallback() {
+        for (boolean user : List.of(false, true)) {
+            NodeConfig<RankConfig> config = new NodeConfig<>();
+            config.setName("rank");
+            config.setOpen(true);
+            config.setContent(new RankConfig());
+            config.getContent().setSize(10);
+            Node rank = user ? new com.openrec.graph.node.user.RankNode(config)
+                : new com.openrec.graph.node.item.RankNode(config);
+            RankService service = mock(RankService.class);
+            when(service.isOpen()).thenReturn(true);
+            when(service.score(any(), anyList(), anyString(), any(), anyMap(), anyMap()))
+                .thenThrow(new IllegalStateException("offline"));
+            ReflectionTestUtils.setField(rank, "rankService", service);
+            GraphContext context = new GraphContext();
+            var recalled = List.of(new ScoreResult("i", 0.3d, "hot"));
+            context.addData(user ? "userCandidates" : "combineItems", recalled);
+            context.addData("userFeatureMap", Map.of("userId", "u"));
+            context.importNodeData(rank);
+            context.setWarmup(true);
+            assertThrows(IllegalStateException.class, () -> rank.run(context));
+            context.setWarmup(false);
+            rank.run(context);
+            assertSame(recalled, context.extractNodeData(rank).get(user ? "rankUsers" : "rankItems"));
+            context.setWarmup(true);
+            when(service.isOpen()).thenReturn(false);
+            rank.run(context);
+        }
+    }
+
     private ScoreResult topUser(RankService service) throws Exception {
         GraphContext context = new GraphContext();
         context.addParam("size", 1);

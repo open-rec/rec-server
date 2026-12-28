@@ -19,6 +19,7 @@
             <fileNamePattern>${LOG_PATH}/info-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
             <!-- 日志文件保留天数 -->
             <maxHistory>7</maxHistory>
+            <totalSizeCap>${OPENREC_INFO_LOG_CAP:-4GB}</totalSizeCap>
             <!-- 日志文件最大大小 -->
             <maxFileSize>10MB</maxFileSize>
         </rollingPolicy>
@@ -38,6 +39,7 @@
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOG_PATH}/error-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
             <maxHistory>30</maxHistory>
+            <totalSizeCap>${OPENREC_ERROR_LOG_CAP:-1GB}</totalSizeCap>
             <maxFileSize>10MB</maxFileSize>
         </rollingPolicy>
         <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
@@ -45,6 +47,11 @@
             </pattern>
         </encoder>
     </appender>
+
+    <!-- One graph.trace event already contains timing and status for each node. -->
+    <logger name="com.openrec.graph.GraphEngine" level="${OPENREC_NODE_LOG_LEVEL:-WARN}"/>
+    <logger name="com.openrec.graph.node" level="${OPENREC_NODE_LOG_LEVEL:-WARN}"/>
+    <logger name="com.openrec.contrib.operation" level="${OPENREC_NODE_LOG_LEVEL:-WARN}"/>
 
     <!-- 默认日志输出级别 -->
     <root level="INFO">

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.3 — 2026-12-28
+
+- Select Parsson at startup for Elasticsearch JSON-P lookups. Reuse Jackson parser buffers per thread for batch item reads.
+- Verify Cluster readiness after 768 initial probes at concurrency eight. The default admission limit grows by one every 96 successful calls during a burst.
+- Prepare the Linux descriptor table before JVM startup to reduce stalls when a burst opens new connections.
+- Warm Cluster graphs in bounded batches, reject rank fallbacks during verification and increase recommendation concurrency gradually at the start of each burst. Inspect the current limit at `/ready`.
+- Run the two constant-time item feature preparation nodes on the graph caller with the existing publication deadlines.
+- Read Hot and New from Elasticsearch. Merge the Cluster live index with the published New snapshot and apply visibility rules at request time. Standalone reads only the published snapshot.
+- Keep entity writes independent of board indexing. Kafka remains a Cluster dependency. Redis still serves exposure filters, behavior and entity state.
+- Expose recall normalization and fusion options through the serving graph. Reduce graph tracing and logging work on the request path.
+- Build the server, protocol and operation plug-in together with JDK 21. Replace the old plug-in JAR when upgrading.
+
 ## 0.2.2 — 2026-12-27
 
 - Fetch Elasticsearch vector IDs from keyword doc values and decode Redis item batches directly.

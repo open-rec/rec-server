@@ -93,6 +93,8 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
                 context.getParams().getValueToString("sessionId"), requestContext, candidateContexts);
             RankScoreFusion.apply(rankItems, rankResult, config.getContent().getScoreStrategy());
         } catch (Exception e) {
+            if (context.isWarmup())
+                throw new IllegalStateException("item rank failed during recommendation warmup", e);
             rankItems = combineItems;
             log.warn("rank score failed with exception: {}", ExceptionUtils.getStackTrace(e));
         }

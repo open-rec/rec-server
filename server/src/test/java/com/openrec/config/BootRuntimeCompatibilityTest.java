@@ -16,6 +16,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import com.openrec.RecServer;
+import com.openrec.proto.biz.push.PushCmd;
+import com.openrec.proto.model.Event;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import tools.jackson.databind.ObjectMapper;
 
@@ -24,8 +26,11 @@ import static org.junit.Assert.*;
 /** Starts the real WebFlux server without requiring external data services. */
 @RunWith(SpringRunner.class)
 @ActiveProfiles("standalone")
-@SpringBootTest(classes = RecServer.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(classes = RecServer.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "serving.graph.token=" + BootRuntimeCompatibilityTest.TEST_TOKEN)
 public class BootRuntimeCompatibilityTest {
+    static final String TEST_TOKEN = "boot-runtime-test-token";
+
     @MockitoBean
     private ElasticsearchClient esClient;
 
@@ -68,8 +73,7 @@ public class BootRuntimeCompatibilityTest {
             assertEquals(503, post(path, request, null).statusCode());
         }
         assertEquals(401, post("/internal/recommendation-warmup", "[]", null).statusCode());
-        assertEquals(400,
-            post("/internal/recommendation-warmup", "[]", "openrec-serving-graph-token-change-me").statusCode());
+        assertEquals(400, post("/internal/recommendation-warmup", "[]", TEST_TOKEN).statusCode());
     }
 
     @MockitoBean
@@ -77,6 +81,23 @@ public class BootRuntimeCompatibilityTest {
 
     @MockitoBean
     private com.openrec.service.kafka.KafkaService kafka;
+
+    @Test
+    public void eventLoginAcceptsSdkAndJavaBeanNames() throws Exception {
+        assertTrue(mapper.readValue("{\"isLogin\":true}", Event.class).isLogin());
+        assertTrue(mapper.readValue("{\"login\":true}", Event.class).isLogin());
+        assertFalse(mapper.readValue("{\"isLogin\":false}", Event.class).isLogin());
+        assertFalse(mapper.readValue("{}", Event.class).isLogin());
+        if (environment.matchesProfiles("cluster")) {
+            String body = """
+                {"body":{"cmd":"INSERT","data":[{"userId":"u","itemId":"x","type":"click",
+                "scene":"s","time":"1","isLogin":true}]}}
+                """;
+            assertEquals(200, post("/api/push/event", body, null).statusCode());
+            org.mockito.Mockito.verify(kafka).writeEvent(org.mockito.Mockito.eq(PushCmd.INSERT),
+                org.mockito.Mockito.argThat(Event::isLogin));
+        }
+    }
 
     @Test
     public void invalidPushBatchesNeverReachStorage() throws Exception {
@@ -116,10 +137,9 @@ public class BootRuntimeCompatibilityTest {
     @Test
     public void previewRequiresAuthorizationAndRejectsUnknownOrOversizedTables() throws Exception {
         String base = "/internal/serving-graph/recall/";
-        String token = "openrec-serving-graph-token-change-me";
         assertEquals(401, get(base + "hot?scene=test&size=10").statusCode());
-        assertEquals(400, get(base + "arbitrary?scene=test&size=10", token).statusCode());
-        assertEquals(400, get(base + "new?scene=test&size=10001", token).statusCode());
+        assertEquals(400, get(base + "arbitrary?scene=test&size=10", TEST_TOKEN).statusCode());
+        assertEquals(400, get(base + "new?scene=test&size=10001", TEST_TOKEN).statusCode());
     }
 
     private HttpResponse<String> get(String path) throws Exception {

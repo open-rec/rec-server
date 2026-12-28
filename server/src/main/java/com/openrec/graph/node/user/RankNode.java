@@ -68,6 +68,8 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
             // List.sort is stable: preserve recall order for ties and leave fallback candidates untouched.
             rankUsers.sort(java.util.Comparator.comparingDouble(ScoreResult::getScore).reversed());
         } catch (Exception error) {
+            if (context.isWarmup())
+                throw new IllegalStateException("user rank failed during recommendation warmup", error);
             rankUsers = userCandidates;
             log.warn("user rank failed with exception: {}", ExceptionUtils.getStackTrace(error));
         }

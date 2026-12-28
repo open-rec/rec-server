@@ -20,11 +20,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/openrec
-COPY --from=build /src/server/target/rec-server-0.2.2.jar ./rec-server.jar
-COPY --from=build /src/contrib/target/rec-contrib-0.2.2.jar ./plugins/rec-contrib.jar
+COPY --from=build /src/server/target/rec-server-0.2.3.jar ./rec-server.jar
+COPY --from=build /src/contrib/target/rec-contrib-0.2.3.jar ./plugins/rec-contrib.jar
+COPY docker-entrypoint.sh ./
 
 EXPOSE 13579
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=12 \
   CMD curl -fsS http://127.0.0.1:13579/health >/dev/null
 
-ENTRYPOINT ["java", "-Dopenrec.operation.plugin=/opt/openrec/plugins/rec-contrib.jar", "-jar", "/opt/openrec/rec-server.jar"]
+ENTRYPOINT ["/bin/bash", "/opt/openrec/docker-entrypoint.sh"]

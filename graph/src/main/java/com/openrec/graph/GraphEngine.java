@@ -9,14 +9,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
 
-import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.openrec.graph.config.NodeConfig;
 import com.openrec.graph.node.FailurePolicy;
+import com.openrec.graph.node.InlineNode;
 import com.openrec.graph.node.Node;
 import com.openrec.graph.node.NodeContract;
 import com.openrec.graph.node.NodeStatus;
@@ -34,17 +33,6 @@ import lombok.extern.slf4j.Slf4j;
 public class GraphEngine {
 
     private static final ExecutorService threadPool = GraphWorkerExecutor.create(System::getProperty, System::getenv);
-
-    private static final ScheduledThreadPoolExecutor timeoutThreadPool = new ScheduledThreadPoolExecutor(1,
-        new ThreadFactoryBuilder().setNameFormat("graph-timeout-pool-%d").setDaemon(true).build());
-
-    static {
-        timeoutThreadPool.setRemoveOnCancelPolicy(true);
-    }
-
-    static int pendingTimeoutCount() {
-        return timeoutThreadPool.getQueue().size();
-    }
 
     private final GraphContext context = new GraphContext();
     private final Map<String, NodeStatus> nodeStatuses = new LinkedHashMap<>();
@@ -147,13 +135,11 @@ public class GraphEngine {
                         execution.skip();
                         continue;
                     }
-                    execution.bind(latch);
-                    long remaining = remainingMillis(deadlineNanos);
-                    long nodeTimeout = Math.max(nodes[index].getTimeout(), nodeTimeoutFloorMillis);
-                    submit(execution, plan.getNodeContract(index), Math.min(nodeTimeout, remaining),
-                        remaining <= nodeTimeout);
+                    long timeout = Math.max(nodes[index].getTimeout(), nodeTimeoutFloorMillis);
+                    execution.bind(latch, timeout, deadlineNanos);
+                    submit(execution, plan.getNodeContract(index));
                 }
-                await(latch, executions);
+                await(latch, ready, executions);
 
                 List<Integer> next = new ArrayList<>();
                 for (int index : ready) {
@@ -187,15 +173,11 @@ public class GraphEngine {
         }
     }
 
-    private void submit(NodeExecution execution, NodeContract contract, long timeoutMillis, boolean requestDeadline) {
-        if (timeoutMillis <= 0L) {
-            execution.timeout();
-            return;
-        }
+    private void submit(NodeExecution execution, NodeContract contract) {
         try {
-            execution.setRequestDeadline(requestDeadline);
-            Future<?> future = threadPool.submit(() -> {
-                execution.started();
+            Runnable task = () -> {
+                if (!execution.started())
+                    return;
                 long start = System.currentTimeMillis();
                 try {
                     if (execution.node instanceof TypedNode) {
@@ -214,23 +196,35 @@ public class GraphEngine {
                             valueCount(output));
                     }
                 } catch (Throwable error) {
-                    log.error("node:{} exec with exception:{}", execution.node.getName(),
-                        ExceptionUtils.getStackTrace(error));
+                    // A slow log sink must not turn a known failure into a timeout.
                     execution.fail(error);
+                    log.error("node:{} exec with exception", execution.node.getName(), error);
                 } finally {
                     log.info("node:{} exec cost time: {}ms", execution.node.getName(),
                         System.currentTimeMillis() - start);
                 }
-            });
-            execution.bindTask(future, timeoutMillis);
+            };
+            if (execution.node instanceof InlineNode)
+                task.run();
+            else
+                execution.bindTask(threadPool.submit(task));
         } catch (RejectedExecutionException error) {
             execution.fail(error);
         }
     }
 
-    private static void await(CountDownLatch latch, NodeExecution[] executions) {
+    // Each request enforces its own deadlines. Slow cleanup on one graph must not
+    // hold a process-wide timer thread or delay another graph's cancellation.
+    private static void await(CountDownLatch latch, List<Integer> ready, NodeExecution[] executions) {
         try {
-            latch.await();
+            while (latch.getCount() != 0) {
+                long next = Long.MAX_VALUE;
+                for (int index : ready) {
+                    next = Math.min(next, executions[index].expireOrDeadline());
+                }
+                if (next != Long.MAX_VALUE)
+                    latch.await(Math.max(0, next - System.nanoTime()), TimeUnit.NANOSECONDS);
+            }
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             cancelUnfinished(executions);
@@ -287,7 +281,7 @@ public class GraphEngine {
 
     private GraphExecutionTrace buildTrace(NodeExecution[] executions, long graphStartedNanos, long deadlineNanos) {
         List<NodeExecutionTrace> nodes = new ArrayList<>(executions.length);
-        // Expiration before submission or between waves cancels nodes with no armed deadline timer.
+        // Expiration before submission or between waves cancels nodes before their deadlines are assigned.
         boolean deadlineExceeded = remainingMillis(deadlineNanos) == 0L;
         for (NodeExecution execution : executions) {
             nodes.add(execution.trace());
@@ -329,7 +323,7 @@ public class GraphEngine {
         private NodeStatus status = NodeStatus.INIT;
         private Throwable error;
         private Future<?> future;
-        private Future<?> timer;
+        private long expiresNanos;
         private CountDownLatch latch;
         private long queuedNanos;
         private long startedNanos;
@@ -346,31 +340,52 @@ public class GraphEngine {
             queuedNanos = System.nanoTime();
         }
 
-        private synchronized void started() {
+        private synchronized boolean started() {
+            if (terminal() || expired())
+                return false;
             startedNanos = System.nanoTime();
+            return true;
         }
 
-        private synchronized void bind(CountDownLatch value) {
+        private synchronized void bind(CountDownLatch value, long timeoutMillis, long deadline) {
             latch = value;
+            long budgetNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            requestDeadline = deadline != Long.MAX_VALUE && deadline - queuedNanos <= budgetNanos;
+            expiresNanos = requestDeadline ? deadline : queuedNanos + budgetNanos;
             status = NodeStatus.RUNNING;
             node.start();
         }
 
-        private synchronized void bindTask(Future<?> value, long timeoutMillis) {
+        private synchronized void bindTask(Future<?> value) {
             future = value;
-            if (status == NodeStatus.TIMED_OUT || status == NodeStatus.CANCELLED)
-                future.cancel(true);
-            // A fast node can finish before submit returns. Serialize arming with completion.
-            if (!terminal())
-                timer = timeoutThreadPool.schedule(this::timeout, timeoutMillis, TimeUnit.MILLISECONDS);
         }
 
-        private synchronized void setRequestDeadline(boolean value) {
-            requestDeadline = value;
+        private synchronized long expireOrDeadline() {
+            if (terminal())
+                return Long.MAX_VALUE;
+            if (!expired())
+                return expiresNanos;
+            interruptTask();
+            return Long.MAX_VALUE;
+        }
+
+        private boolean expired() {
+            if (System.nanoTime() - expiresNanos < 0L)
+                return false;
+            complete(NodeStatus.TIMED_OUT, null);
+            return true;
+        }
+
+        private void interruptTask() {
+            // Interrupting a client can synchronously close a socket. A terminal
+            // execution cannot publish late results even if the client ignores it.
+            Future<?> task = future;
+            if (task != null && !task.isDone())
+                Thread.startVirtualThread(() -> task.cancel(true));
         }
 
         private synchronized void succeed(Runnable commit, int inputs, int outputs) {
-            if (terminal())
+            if (terminal() || expired())
                 return;
             commit.run();
             inputCount = inputs;
@@ -379,26 +394,15 @@ public class GraphEngine {
         }
 
         private synchronized void fail(Throwable value) {
-            if (!terminal())
+            if (!terminal() && !expired())
                 complete(NodeStatus.FAILED, value);
-        }
-
-        private synchronized void timeout() {
-            if (terminal())
-                return;
-            complete(NodeStatus.TIMED_OUT, null);
-            log.warn("graph node:{} timed out", node.getName());
-            if (future != null)
-                future.cancel(true);
         }
 
         private synchronized void cancel() {
             if (terminal())
                 return;
             complete(NodeStatus.CANCELLED, null);
-            log.warn("graph node:{} cancelled by request deadline", node.getName());
-            if (future != null)
-                future.cancel(true);
+            interruptTask();
         }
 
         private synchronized void skip() {
@@ -408,16 +412,14 @@ public class GraphEngine {
 
         private void complete(NodeStatus value, Throwable cause) {
             status = value;
-            // The scheduled callback otherwise keeps the node and its candidate lists alive.
-            if (timer != null) {
-                timer.cancel(false);
-                timer = null;
-            }
             error = cause;
             finishedNanos = System.nanoTime();
-            node.complete(value);
-            if (latch != null)
-                latch.countDown();
+            try {
+                node.complete(value);
+            } finally {
+                if (latch != null)
+                    latch.countDown();
+            }
         }
 
         private boolean terminal() {
