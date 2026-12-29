@@ -11,7 +11,8 @@ and its I/O threads, allowing the process to exit and the Compose restart policy
 A successful restart still needs to pass recommendation warmup before receiving traffic.
 
 For the examples, `RECOMMEND_WARMUP_USER_ID` and `RECOMMEND_WARMUP_SCENE` configure an automatic
-item recommendation sample on every process start. The startup scripts set these after preparing
+item sample and a user sample on every process start. Customize queries through
+`RECOMMEND_WARMUP_ITEM_QUERY` and `RECOMMEND_WARMUP_USER_QUERY`. The startup scripts set these after preparing
 the fixture data. A bare server with no sample remains unready; provide representative requests
 through the authenticated endpoint after loading your data:
 

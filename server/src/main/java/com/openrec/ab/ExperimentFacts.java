@@ -27,6 +27,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 public class ExperimentFacts {
     private final KafkaTemplate<String, String> kafka;
     private final String topic;
+    private final ExperimentOutbox outbox;
+    private final Thread pump;
     private final MeterRegistry metrics;
     private final ArrayDeque<Map<String, Object>> recent = new ArrayDeque<>();
     private final AtomicLong lost = new AtomicLong();
@@ -39,6 +41,43 @@ public class ExperimentFacts {
         this.kafka = environment.matchesProfiles("cluster") ? provider.getObject() : null;
         this.topic = topic;
         this.metrics = metrics;
+        String path = environment.getProperty("OPENREC_EXPERIMENT_OUTBOX", "");
+        try {
+            outbox = kafka == null || path.isBlank() ? null : new ExperimentOutbox(path,
+                environment.getProperty("OPENREC_EXPERIMENT_CAPACITY", Integer.class, 100000));
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("Cannot open experiment outbox", e);
+        }
+        if (outbox != null) {
+            lost.set(outbox.lost());
+            metrics.gauge("openrec_experiment_outbox_pending", outbox, ExperimentOutbox::pending);
+            metrics.gauge("openrec_experiment_outbox_lost", lost);
+            pump = Thread.ofPlatform().daemon().name("experiment-outbox").start(this::deliver);
+        } else
+            pump = null;
+    }
+
+    private void deliver() {
+        long delay = 200;
+        while (!Thread.currentThread().isInterrupted()) {
+            try {
+                if (outbox.pending() == 0)
+                    Thread.sleep(50);
+                else
+                    outbox.drain((trace, body) -> kafka.send(topic, trace, body));
+                delay = 200;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                metrics.counter("openrec_experiment_delivery", "result", "retry").increment();
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                delay = Math.min(30000, delay * 2);
+            }
+        }
     }
 
     private static String subject(String user) {
@@ -67,7 +106,8 @@ public class ExperimentFacts {
 
     public synchronized Map<String, Object> snapshot() {
         expire();
-        return Map.of("lost", lost.get(), "rows", List.copyOf(recent), "cluster", kafka != null);
+        return Map.of("pending", outbox == null ? 0L : outbox.pending(), "lost", lost.get(), "rows",
+            List.copyOf(recent), "cluster", kafka != null);
     }
 
     private void record(ServingDecision selected, String kind, Map<String, Object> values) {
@@ -91,6 +131,15 @@ public class ExperimentFacts {
         metrics.counter("openrec_experiment_records", "kind", kind, "arm", context.getGroup_id()).increment();
         if (kafka == null) {
             append(row);
+            return;
+        }
+        if (outbox != null) {
+            try {
+                if (!outbox.append(context.getTraceId(), JsonUtil.objToJson(row)))
+                    failed();
+            } catch (java.sql.SQLException e) {
+                failed();
+            }
             return;
         }
         try {
@@ -155,5 +204,16 @@ public class ExperimentFacts {
     @PreDestroy
     public void close() {
         sender.shutdown();
+        if (pump != null) {
+            pump.interrupt();
+            try {
+                pump.join(5000);
+                outbox.close();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (java.sql.SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 }

@@ -21,6 +21,12 @@ public class ServingGraphService {
     @Autowired
     private AbExperimentService abExperimentService;
 
+    public ServingGraphService() {}
+
+    public ServingGraphService(AbExperimentService service) {
+        this.abExperimentService = service;
+    }
+
     public Map<String, Object> activate(String graphJson, String requestedVersion) {
         return activate(AbExperimentService.DEFAULT_EXPERIMENT, graphJson, requestedVersion);
     }

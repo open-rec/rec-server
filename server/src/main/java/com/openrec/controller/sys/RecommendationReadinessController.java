@@ -25,6 +25,11 @@ public class RecommendationReadinessController {
         this.token = token;
     }
 
+    @GetMapping("/ready/runtime")
+    public ResponseEntity<Void> runtime() {
+        return ResponseEntity.status(readiness.runtimeReady() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
     @GetMapping("/ready")
     public ResponseEntity<Map<String, Object>> ready() {
         Map<String, Object> status = readiness.status();

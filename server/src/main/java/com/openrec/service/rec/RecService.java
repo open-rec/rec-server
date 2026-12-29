@@ -92,9 +92,15 @@ public class RecService {
             deadlineMillis > 0 ? deadlineMillis : recommendDeadlineMillis, nodeTimeoutFloorMillis, null);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private RecommendationGuard guard;
+
     public <T> RecommendRes<T> executeSelected(RecommendReq request, ServingDecision selected) {
-        return execute(request, selected.plan(), selected.trace(), false, recommendDeadlineMillis, 0L,
-            selected.context());
+        java.util.function.Supplier<RecommendRes<T>> action = () -> execute(request, selected.plan(), selected.trace(),
+            false, recommendDeadlineMillis, 0L, selected.context());
+        if (guard == null || "preview".equals(selected.context().getSource()))
+            return action.get();
+        return guard.execute(request.getTargetType(), action);
     }
 
     private RecommendRes execute(RecommendReq recommendReq, GraphPlan selectedGraphPlan, GraphTraceContext traceContext,

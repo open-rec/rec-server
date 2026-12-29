@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6 — 2026-12-29
+
+- Persist serving graphs, routing and experiment plans in SQLite or PostgreSQL. Verify revisions locally and reject stale publications.
+- Recover pending Cluster experiment decisions and outcomes from a per-instance SQLite outbox after a restart.
+- Separate runtime and recommendation readiness. Add optional per-target concurrency limits, failure protection and metrics. Existing recommendation policies stay in place.
+
 ## 0.2.5 — 2026-12-29
 
 - Surface partial Elasticsearch bulk failures and add opt-in live Redis and Elasticsearch tests.

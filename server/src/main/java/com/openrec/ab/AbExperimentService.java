@@ -32,14 +32,106 @@ public class AbExperimentService {
     private static final Pattern EXPERIMENT_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,63}");
 
     private final RecService recService;
-    private final ConcurrentMap<String, Experiment> experiments = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, Experiment> userExperiments = new ConcurrentHashMap<>();
+    private volatile ConcurrentMap<String, Experiment> experiments = new ConcurrentHashMap<>();
+    private volatile ConcurrentMap<String, Experiment> userExperiments = new ConcurrentHashMap<>();
 
     private record Snapshot(RoutingConfig routing, Map<String, Prepared> live, String generation) {
     }
 
     private volatile Snapshot active = new Snapshot(new RoutingConfig(), Map.of(), UUID.randomUUID().toString());
-    private final ConcurrentMap<String, GraphPlan> warmed = new ConcurrentHashMap<>();
+    private volatile ConcurrentMap<String, GraphPlan> warmed = new ConcurrentHashMap<>();
+
+    // Publication compiles on a detached copy. No probe or database call holds the request monitor.
+    private boolean staged;
+    private volatile boolean synchronizedRuntime = true;
+    private String sampleUser = "user_0";
+
+    public boolean runtimeStale() {
+        return !synchronizedRuntime;
+    }
+
+    void synchronizedRuntime(boolean value) {
+        synchronizedRuntime = value;
+    }
+
+    private AbExperimentService(AbExperimentService source) {
+        recService = source.recService;
+        staged = true;
+        copyFrom(source);
+        experiments = new ConcurrentHashMap<>(source.experiments);
+        userExperiments = new ConcurrentHashMap<>(source.userExperiments);
+        warmed = new ConcurrentHashMap<>(source.warmed);
+    }
+
+    synchronized AbExperimentService fork() {
+        return new AbExperimentService(this);
+    }
+
+    private void copyFrom(AbExperimentService source) {
+        experiments = source.experiments;
+        userExperiments = source.userExperiments;
+        warmed = source.warmed;
+        sampleUser = source.sampleUser;
+        active = source.active;
+    }
+
+    synchronized void commit(AbExperimentService next) {
+        for (String target : List.of("item", "user")) {
+            GraphConfig graph = next.graph(target, DEFAULT_EXPERIMENT);
+            if (graph != graph(target, DEFAULT_EXPERIMENT))
+                recService.replaceGraphConfig(target, graph);
+        }
+        copyFrom(next);
+    }
+
+    record Publication(String target, String name, String graph, String version, String checksum, String loadedAt,
+        boolean enabled) {
+    }
+
+    record RuntimeState(int schema, List<Publication> graphs, RoutingConfig routing, List<ExperimentPlan> plans,
+        String generation, String sampleUser) {
+    }
+
+    synchronized RuntimeState exportState() {
+        List<Publication> graphs = new java.util.ArrayList<>();
+        for (String target : List.of("item", "user")) {
+            experiments(target).forEach((name, v) -> graphs.add(new Publication(target, name,
+                com.openrec.util.JsonUtil.objToJson(v.graph), v.version, v.checksum, v.loadedAt, v.enabled)));
+        }
+        return new RuntimeState(1, graphs, active.routing, active.live.values().stream().map(Prepared::plan).toList(),
+            active.generation, sampleUser);
+    }
+
+    AbExperimentService restore(RuntimeState state) {
+        if (state.schema != 1 || state.generation == null)
+            throw new IllegalArgumentException("unsupported runtime snapshot");
+        AbExperimentService candidate = fork();
+        candidate.experiments = new ConcurrentHashMap<>();
+        candidate.userExperiments = new ConcurrentHashMap<>();
+        candidate.warmed = new ConcurrentHashMap<>();
+        candidate.active = new Snapshot(new RoutingConfig(), Map.of(), UUID.randomUUID().toString());
+        for (Publication v : state.graphs) {
+            String name = validateName(v.name);
+            Experiment previous = experiments(v.target).get(name);
+            Experiment next;
+            if (previous != null && v.graph.equals(com.openrec.util.JsonUtil.objToJson(previous.graph))) {
+                next = new Experiment(previous.graph, previous.plan, v.version, v.checksum, v.loadedAt, v.enabled);
+            } else {
+                GraphConfig graph = com.openrec.graph.RecTemplate.parse(v.graph);
+                next =
+                    new Experiment(graph, recService.compileGraph(graph), v.version, v.checksum, v.loadedAt, v.enabled);
+            }
+            if (candidate.experiments(v.target).putIfAbsent(name, next) != null)
+                throw new IllegalArgumentException("duplicate runtime");
+        }
+        for (String target : List.of("item", "user"))
+            if (!candidate.required(candidate.experiments(target), DEFAULT_EXPERIMENT).enabled)
+                throw new IllegalArgumentException("disabled default runtime");
+        candidate.prepareRouting(state.routing);
+        candidate.install(candidate.active.generation, state.plans, state.sampleUser);
+        candidate.active = new Snapshot(candidate.active.routing, candidate.active.live, state.generation);
+        return candidate;
+    }
 
     private void replaceRouting(RoutingConfig config) {
         active = new Snapshot(config, active.live, UUID.randomUUID().toString());
@@ -142,6 +234,8 @@ public class AbExperimentService {
                     || active.routing.getParam().equals(value.plan.attribute()))
                     throw new IllegalArgumentException("runtime changed or routing parameter conflicts with audience");
             }
+            if (StringUtils.isNotBlank(sampleUser))
+                this.sampleUser = sampleUser;
             active = new Snapshot(active.routing, Map.copyOf(next), UUID.randomUUID().toString());
             return catalog();
         }
@@ -152,7 +246,8 @@ public class AbExperimentService {
     }
 
     /** Only the authenticated demo endpoint supplies a forced experiment or group. */
-    public ServingDecision decide(RecommendReq req, String requestId, String previewId, int revision, String group) {
+    public synchronized ServingDecision decide(RecommendReq req, String requestId, String previewId, int revision,
+        String group) {
         String target = req.getTargetType();
         Map<String, Object> params = req.getParams() == null ? Map.of() : req.getParams();
         Snapshot captured = active;
@@ -221,7 +316,7 @@ public class AbExperimentService {
         return recService.executeSelected(request, decision);
     }
 
-    public String resolve(RecommendReq request) {
+    public synchronized String resolve(RecommendReq request) {
         return route(request, active.routing, experiments(request == null ? "item" : request.getTargetType()));
     }
 
@@ -240,6 +335,10 @@ public class AbExperimentService {
     private boolean enabled(Map<String, Experiment> available, String name) {
         Experiment item = available.get(name);
         return item != null && item.enabled;
+    }
+
+    public GraphPlan plan(String target, String name) {
+        return required(experiments(target), name).plan;
     }
 
     public GraphConfig graph(String experiment) {
@@ -267,7 +366,7 @@ public class AbExperimentService {
         if (values == experiments)
             warmed.remove(name);
         values.put(name, new Experiment(graph, plan, version, checksum, Instant.now().toString(), enabled));
-        if (DEFAULT_EXPERIMENT.equals(name))
+        if (!staged && DEFAULT_EXPERIMENT.equals(name))
             recService.replaceGraphConfig(targetType, graph);
     }
 
@@ -327,7 +426,7 @@ public class AbExperimentService {
         return status(RecommendReq.TARGET_ITEM, experiment);
     }
 
-    public Map<String, Object> status(String targetType, String experiment) {
+    public synchronized Map<String, Object> status(String targetType, String experiment) {
         String name = normalize(experiment);
         ConcurrentMap<String, Experiment> values = experiments(targetType);
         Experiment item = values.get(name);
@@ -347,7 +446,7 @@ public class AbExperimentService {
         return overview(RecommendReq.TARGET_ITEM);
     }
 
-    public Map<String, Object> overview(String targetType) {
+    public synchronized Map<String, Object> overview(String targetType) {
         Map<String, Object> result = status(targetType, DEFAULT_EXPERIMENT);
         Map<String, Object> all = new LinkedHashMap<>();
         experiments(targetType).keySet().stream().sorted().forEach(name -> all.put(name, status(targetType, name)));
@@ -421,7 +520,10 @@ public class AbExperimentService {
                 routes.put(value.trim(), experiment);
             });
         }
-        replaceRouting(new RoutingConfig(param, fallback, routes));
+        RoutingConfig prepared = new RoutingConfig(param, fallback, routes);
+        prepared.sampleUser = requested.sampleUser;
+        prepared.sampleScene = requested.sampleScene;
+        replaceRouting(prepared);
         return routing();
     }
 

@@ -38,6 +38,30 @@ public class RecommendationReadinessTest {
         return request;
     }
 
+    @Test
+    public void publicationRequiresCompleteWarmupBeforeCommit() {
+        var sample = sample();
+        readiness.start(List.of(sample));
+        for (int i = 0; i < 4; i++)
+            readiness.tick();
+        assertTrue(readiness.isReady());
+        var candidate = mock(AbExperimentService.class);
+        var updated = new GraphConfig();
+        var next = mock(GraphPlan.class);
+        when(candidate.resolve(any())).thenReturn("default");
+        when(candidate.graph("item", "default")).thenReturn(updated);
+        when(candidate.plan("item", "default")).thenReturn(next);
+        doThrow(new IllegalStateException("dependency offline")).doNothing().when(service).probe(any(), eq(next),
+            anyString(), anyLong(), anyLong());
+        assertThrows(ResponseStatusException.class, () -> readiness.prepare(candidate));
+        assertTrue(readiness.isReady());
+        var verified = readiness.prepare(candidate);
+        verify(service, times(3)).probe(any(), eq(next), anyString(), eq(0L), eq(0L));
+        when(experiments.graph("item", "default")).thenReturn(updated);
+        verified.run();
+        assertTrue(readiness.isReady());
+    }
+
     @After
     public void close() {
         readiness.close();
