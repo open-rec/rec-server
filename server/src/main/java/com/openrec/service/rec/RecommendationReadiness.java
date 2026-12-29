@@ -39,6 +39,10 @@ public class RecommendationReadiness {
     private final int warmupConcurrency;
     private final int blockingThreads;
     private final int successesPerSlot;
+    @Value("${RECOMMEND_WARMUP_ITEM_QUERY:item}")
+    private String itemQuery = "item";
+    @Value("${RECOMMEND_WARMUP_USER_QUERY:CN}")
+    private String userQuery = "CN";
     private final String userId;
     private final String scene;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -96,8 +100,15 @@ public class RecommendationReadiness {
             sample.setScene(scene);
             sample.setSize(12);
             sample.setType("click");
-            sample.setParams(new LinkedHashMap<>(Map.of("ab", "default", "query", "item")));
-            start(List.of(sample));
+            sample.setParams(new LinkedHashMap<>(Map.of("ab", "default", "query", itemQuery)));
+            RecommendReq user = new RecommendReq();
+            user.setTargetType("user");
+            user.setUserId(userId);
+            user.setScene(scene);
+            user.setType("click");
+            user.setSize(12);
+            user.setParams(new LinkedHashMap<>(Map.of("ab", "default", "query", userQuery)));
+            start(List.of(sample, user));
         }
         worker.scheduleWithFixedDelay(this::tick, 0, 1, TimeUnit.SECONDS);
     }
@@ -142,7 +153,7 @@ public class RecommendationReadiness {
     }
 
     public boolean isReady() {
-        return "READY".equals(state) && !samples.isEmpty()
+        return !experiments.runtimeStale() && "READY".equals(state) && !samples.isEmpty()
             && samples.stream().allMatch(sample -> readyGraphs.get(key(sample)) == graph(sample));
     }
 
@@ -172,6 +183,7 @@ public class RecommendationReadiness {
         boolean ready = isReady();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ready", ready);
+        result.put("runtimeSynchronized", !experiments.runtimeStale());
         result.put("state", "READY".equals(state) && !ready ? "STALE" : state);
         result.put("attempts", attempts);
         result.put("consecutiveSuccesses", consecutiveSuccesses);
@@ -188,13 +200,12 @@ public class RecommendationReadiness {
 
     // Share the budget across routes. A new graph must warm its own plan and connections.
     // Verification uses the real node and request deadlines, including under concurrent load.
-    private void probeRoutes() throws Exception {
-        int count = Math.max(samples.size(), warmed ? warmupConcurrency : warmupRequests);
+    private void probeRoutes(int count, java.util.function.IntConsumer run) throws Exception {
         if (warmupConcurrency == 1) {
             for (int index = 0; index < count; index++) {
                 if (Thread.currentThread().isInterrupted())
                     throw new InterruptedException("recommendation warmup interrupted");
-                probe(index);
+                run.accept(index);
             }
             return;
         }
@@ -205,7 +216,7 @@ public class RecommendationReadiness {
                 for (int i = start; i < Math.min(count, start + warmupConcurrency); i++) {
                     int index = i;
                     batch.add(() -> {
-                        probe(index);
+                        run.accept(index);
                         return null;
                     });
                 }
@@ -214,6 +225,64 @@ public class RecommendationReadiness {
                     result.get();
             }
         }
+    }
+
+    public boolean runtimeReady() {
+        return !experiments.runtimeStale();
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void metrics(io.micrometer.core.instrument.MeterRegistry registry) {
+        registry.gauge("openrec_recommend_ready", this, gate -> gate.isReady() ? 1 : 0);
+    }
+
+    /** Prepare an unpublished candidate without closing the current gate. Discard if samples change. */
+    public Runnable prepare(AbExperimentService candidate) {
+        var captured = samples;
+        var prior = readyGraphs;
+        if (!"READY".equals(state) || captured.isEmpty())
+            return () -> {
+            };
+        Map<String, GraphConfig> graphs = new LinkedHashMap<>();
+        List<GraphPlan> plans = new ArrayList<>();
+        for (var sample : captured) {
+            String route = candidate.resolve(sample);
+            String target = sample.getTargetType();
+            graphs.put(target + ":" + route, candidate.graph(target, route));
+            plans.add(candidate.plan(target, route));
+        }
+        if (graphs.size() == prior.size()
+            && graphs.entrySet().stream().allMatch(e -> prior.get(e.getKey()) == e.getValue()))
+            return () -> {
+            };
+        try {
+            for (int pass = 0; pass <= requiredSuccesses; pass++) {
+                boolean warm = pass == 0;
+                int round = pass;
+                probeRoutes(Math.max(captured.size(), warm ? warmupRequests : warmupConcurrency), i -> {
+                    int sample = i % captured.size();
+                    recommendations.probe(captured.get(sample), plans.get(sample), "publication-" + round + "-" + i,
+                        warm ? warmupDeadline : 0, warm ? warmupNodeBudget : 0);
+                });
+            }
+        } catch (Exception e) {
+            if (e instanceof InterruptedException)
+                Thread.currentThread().interrupt();
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "candidate failed readiness", e);
+        }
+        return () -> {
+            synchronized (this) {
+                if (samples != captured || readyGraphs != prior || !"READY".equals(state))
+                    return;
+                readyGraphs = Map.copyOf(graphs);
+                admission = newAdmission();
+            }
+        };
+    }
+
+    private RecommendationAdmission newAdmission() {
+        return warmupConcurrency > 1 && warmupConcurrency < blockingThreads
+            ? new RecommendationAdmission(warmupConcurrency, blockingThreads, successesPerSlot) : null;
     }
 
     private void probe(int index) {
@@ -225,7 +294,7 @@ public class RecommendationReadiness {
     }
 
     synchronized void tick() {
-        if (samples.isEmpty() || "FAILED".equals(state) || isReady())
+        if (experiments.runtimeStale() || samples.isEmpty() || "FAILED".equals(state) || isReady())
             return;
         if ("READY".equals(state))
             start(null); // Published graphs and routing changes must be warmed again.
@@ -244,14 +313,13 @@ public class RecommendationReadiness {
                 consecutiveSuccesses = 0;
             }
             state = warmed ? "VERIFYING" : "WARMING";
-            probeRoutes();
+            probeRoutes(Math.max(samples.size(), warmed ? warmupConcurrency : warmupRequests), this::probe);
             if (warmed) {
                 consecutiveSuccesses++;
                 if (consecutiveSuccesses >= requiredSuccesses
                     && samples.stream().allMatch(sample -> probedGraphs.get(key(sample)) == graph(sample))) {
                     readyGraphs = Map.copyOf(probedGraphs);
-                    admission = warmupConcurrency > 1 && warmupConcurrency < blockingThreads
-                        ? new RecommendationAdmission(warmupConcurrency, blockingThreads, successesPerSlot) : null;
+                    admission = newAdmission();
                     state = "READY";
                 }
             } else {

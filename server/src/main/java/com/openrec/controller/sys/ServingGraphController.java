@@ -19,6 +19,7 @@ import com.openrec.proto.biz.recommend.RecommendationContext;
 import com.openrec.proto.model.Item;
 import com.openrec.ab.ExperimentPlan;
 import com.openrec.ab.ExperimentFacts;
+import com.openrec.ab.RuntimeCoordinator;
 import com.openrec.controller.api.RecommendController;
 import com.openrec.proto.model.ScoreResult;
 import com.openrec.service.recall.RecallStore;
@@ -51,6 +52,15 @@ public class ServingGraphController {
     private ExperimentFacts facts;
 
     @Autowired
+    private RuntimeCoordinator coordinator;
+
+    @GetMapping("/sync")
+    public Map<String, Object> sync(@RequestHeader(value = "X-OpenRec-Token", required = false) String auth) {
+        authorize(auth);
+        return coordinator.status();
+    }
+
+    @Autowired
     private RecommendController recommend;
 
     public record Installation(String expected, List<ExperimentPlan> plans, String sampleUser) {
@@ -66,7 +76,8 @@ public class ServingGraphController {
     public Mono<ResponseEntity<JsonRes<Map<String, Object>>>> install(
         @RequestHeader(value = "X-OpenRec-Token", required = false) String auth, @RequestBody Installation input) {
         authorize(auth);
-        return prepare(() -> abExperimentService.install(input.expected(), input.plans(), input.sampleUser()));
+        return prepare(() -> coordinator
+            .update(candidate -> candidate.install(input.expected(), input.plans(), input.sampleUser())));
     }
 
     private Mono<ResponseEntity<JsonRes<Map<String, Object>>>>
@@ -133,7 +144,8 @@ public class ServingGraphController {
         @RequestBody String graphJson) {
         authorize(requestToken);
         return blockingTaskExecutor
-            .submit(() -> new JsonRes<>(servingGraphService.activate(targetType, experiment, graphJson, version)))
+            .submit(() -> new JsonRes<>(coordinator.update(
+                candidate -> new ServingGraphService(candidate).activate(targetType, experiment, graphJson, version))))
             .onErrorMap(IllegalArgumentException.class,
                 error -> new ResponseStatusException(HttpStatus.BAD_REQUEST, error.getMessage(), error));
     }
@@ -153,7 +165,7 @@ public class ServingGraphController {
         @RequestHeader(value = "X-OpenRec-Token", required = false) String requestToken,
         @RequestBody AbExperimentService.RoutingConfig routing) {
         authorize(requestToken);
-        return prepare(() -> abExperimentService.prepareRouting(routing));
+        return prepare(() -> coordinator.update(candidate -> candidate.prepareRouting(routing)));
     }
 
     @PostMapping("/experiments")
@@ -161,7 +173,7 @@ public class ServingGraphController {
         @RequestHeader(value = "X-OpenRec-Token", required = false) String requestToken,
         @RequestBody ExperimentRequest request) {
         authorize(requestToken);
-        return lifecycle(() -> abExperimentService.create(request.getName()));
+        return lifecycle(() -> coordinator.update(candidate -> candidate.create(request.getName())));
     }
 
     @PutMapping("/experiments/{experiment}/enabled")
@@ -169,7 +181,7 @@ public class ServingGraphController {
         @RequestHeader(value = "X-OpenRec-Token", required = false) String requestToken,
         @PathVariable String experiment, @RequestBody ExperimentState request) {
         authorize(requestToken);
-        return lifecycle(() -> abExperimentService.setEnabled(experiment, request.isEnabled()));
+        return lifecycle(() -> coordinator.update(candidate -> candidate.setEnabled(experiment, request.isEnabled())));
     }
 
     @DeleteMapping("/experiments/{experiment}")
@@ -177,7 +189,7 @@ public class ServingGraphController {
         @RequestHeader(value = "X-OpenRec-Token", required = false) String requestToken,
         @PathVariable String experiment) {
         authorize(requestToken);
-        return lifecycle(() -> abExperimentService.delete(experiment));
+        return lifecycle(() -> coordinator.update(candidate -> candidate.delete(experiment)));
     }
 
     private Mono<JsonRes<Map<String, Object>>> lifecycle(java.util.function.Supplier<Map<String, Object>> action) {

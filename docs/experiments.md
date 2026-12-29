@@ -42,3 +42,25 @@ remaining pool deterministically per user for the final two positions, still
 respecting available category alternatives. Anonymous requests and zero
 slots keep score order subject to the window. Channel quotas do not apply.
 The default graph retains the weighted rule.
+
+## Persistent runtime and delivery
+
+Set `OPENREC_RUNTIME_JDBC` to a local SQLite JDBC URL for a single process, or the
+same PostgreSQL database on all replicas together with `OPENREC_METADATA_USER` and
+`OPENREC_METADATA_PASSWORD`. The Compose files supply these settings. Omitting the URL
+keeps the in-memory backend for direct development runs.
+
+The writer compiles a candidate, verifies prepared routes and commits a checksummed,
+append-only revision. Concurrent inserts for the same successor return HTTP 409.
+Followers poll every two seconds. Check `GET /internal/serving-graph/sync` with the
+management token for the applied revision, desired revision and last successful check.
+`/ready/runtime` indicates whether local configuration is usable. Use `/ready` for
+recommendation traffic. A database outage leaves a verified local snapshot in use and
+blocks publication. A missing or invalid snapshot blocks new startup.
+
+Cluster Compose sets `OPENREC_EXPERIMENT_OUTBOX` to a per-instance SQLite file.
+`OPENREC_EXPERIMENT_CAPACITY` defaults to 100000 rows. Never mount the same outbox on
+two servers. Acknowledged batches are deleted. Failed batches retry with backoff, so
+consumers must deduplicate by trace and kind. Preserve the disk across restarts.
+A disk or capacity failure increments the loss indicator. Investigate gaps before
+making an experiment decision. Standalone retains diagnostic facts in memory.

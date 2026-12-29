@@ -73,7 +73,7 @@ public class RecommendController {
     }
 
     private <T> Mono<JsonRes<RecommendRes<T>>> run(RecommendReq req, ServingDecision decision) {
-        return Mono.defer(() -> {
+        Mono<JsonRes<RecommendRes<T>>> execution = Mono.defer(() -> {
             long start = System.nanoTime();
             if (decision.measured())
                 facts.decision(decision, req.getUserId());
@@ -91,6 +91,11 @@ public class RecommendController {
                 .doOnError(err -> facts.outcome(decision, start, null, "error"))
                 .doOnCancel(() -> facts.outcome(decision, start, null, "cancelled"));
         });
+        // A measured decision can fsync the local outbox. Cancellation can arrive on Netty too.
+        if (!decision.measured())
+            return execution;
+        var worker = reactor.core.scheduler.Schedulers.boundedElastic();
+        return execution.subscribeOn(worker).cancelOn(worker);
     }
 
     private static void prepareTarget(RecommendReq request, String targetType) {
