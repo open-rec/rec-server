@@ -5,19 +5,22 @@ import static com.openrec.graph.RecParams.QUERY_EMBEDDING;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+
+import org.springframework.beans.factory.annotation.Autowired;
 
 import com.google.common.collect.Lists;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.RequestTrigger;
 import com.openrec.graph.config.EmbeddingConfig;
 import com.openrec.graph.config.NodeConfig;
+import com.openrec.graph.data.DataKey;
 import com.openrec.graph.node.AbstractRecallNode;
 import com.openrec.graph.tools.anno.Export;
 import com.openrec.proto.model.ScoreResult;
-import com.openrec.service.recall.RecallStore;
 import com.openrec.service.embedding.EmbeddingService;
+import com.openrec.service.recall.RecallStore;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -37,6 +40,11 @@ public class QueryEmbeddingNode extends AbstractRecallNode<EmbeddingConfig> {
     public QueryEmbeddingNode(NodeConfig nodeConfig) {
         super(nodeConfig);
         queryEmbeddingItems = Lists.newArrayList();
+    }
+
+    @Override
+    public Set<DataKey<?>> optionalInputs() {
+        return Set.of(RequestTrigger.INPUT);
     }
 
     @Override

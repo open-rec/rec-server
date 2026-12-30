@@ -52,7 +52,13 @@ Omit `body.cmd` for INSERT or supply a named command (`INSERT`, `UPDATE`, `DELET
 A null command, numeric ordinal, missing id, or null batch element returns HTTP 400 before
 any mutation. Cluster event deletion remains unsupported. A successful user rank now
 orders by descending fused score before the operation rule and top-K truncation.
-Business errors and incomplete model responses preserve recall scores and a null rankScore.
+If scoring fails or returns incomplete scores, both target types retain recall scores,
+leave `rankScore` unset and report `data.context.degraded=true`. Intentionally disabled
+ranking, including the Standalone default, does not mark a response as degraded.
+
+Supply extensions such as `query`, `queryEmbedding` and `placement` in `body.params`.
+Top-level fields such as `userId`, `scene`, `size` and `debug` take precedence over
+same-name extensions. The endpoint selects the target and controls preview mode.
 
 ## Cluster push delivery
 

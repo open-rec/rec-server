@@ -497,7 +497,8 @@ public class NodeExecutionUnitTest {
             new com.openrec.graph.node.user.CombineNode(config("combine", content, true));
         GraphContext context = new GraphContext();
         context.addParam("userId", "self");
-        context.addData("recall:user_cf_u2u", Arrays.asList(new ScoreResult("self", 9), new ScoreResult("u2", 0.7)));
+        ScoreResult original = new ScoreResult("u2", 0.7);
+        context.addData("recall:user_cf_u2u", Arrays.asList(new ScoreResult("self", 9), original));
         context.addData("recall:content_u2u", Arrays.asList(new ScoreResult("u2", 0.2), new ScoreResult("u3", 0.4)));
         context.addData("recall:user_als_u2u", Collections.singletonList(new ScoreResult("u3", 0.1)));
         ReflectionTestUtils.setField(combine, "requestTrigger", RequestTrigger.fromParams(context));
@@ -506,6 +507,10 @@ public class NodeExecutionUnitTest {
 
         List<ScoreResult> merged = (List<ScoreResult>)context.getData("userCandidates");
         assertEquals(Arrays.asList("u2", "u3"), Arrays.asList(merged.get(0).getId(), merged.get(1).getId()));
+        assertNotSame(original, merged.get(0));
+        assertEquals(0.7, original.getScore(), 0.0);
+        assertNull(original.getRecallScores());
+        assertNull(original.getRecallFrom());
         assertEquals(0.9, merged.get(0).getScore(), 0.000001);
         assertEquals(2, merged.get(0).getRecallScores().size());
         assertEquals(0.5, merged.get(1).getScore(), 0.000001);

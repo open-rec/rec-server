@@ -1,9 +1,8 @@
 package com.openrec.graph.node.item;
 
-import com.openrec.graph.node.*;
-
 import static com.openrec.graph.RecParams.SCENE;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,17 +10,19 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Autowired;
+
 import com.google.common.collect.Lists;
 
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.RequestTrigger;
 import com.openrec.graph.config.NodeConfig;
+import com.openrec.graph.node.*;
 import com.openrec.graph.tools.anno.Export;
 import com.openrec.graph.tools.anno.Import;
 import com.openrec.proto.model.Item;
 import com.openrec.proto.model.ScoreResult;
 import com.openrec.service.redis.RedisService;
-import org.springframework.beans.factory.annotation.Autowired;
 import com.openrec.util.TimeUtil;
 
 import lombok.extern.slf4j.Slf4j;
@@ -49,17 +50,20 @@ public class CombineNode extends AbstractCombineNode {
     @Autowired
     private RedisService redisService;
 
-    @Import(value = "i2iItems", required = false)
-    private List<ScoreResult> i2iItems;
+    private static final Map<String, String> LEGACY;
+    static {
+        Map<String, String> aliases = new LinkedHashMap<>();
+        aliases.put(CHANNEL_I2I, "i2iItems");
+        aliases.put(CHANNEL_EMBEDDING, "embeddingItems");
+        aliases.put(CHANNEL_HOT, "hotItems");
+        aliases.put(CHANNEL_NEW, "newItems");
+        LEGACY = Collections.unmodifiableMap(aliases);
+    }
 
-    @Import(value = "embeddingItems", required = false)
-    private List<ScoreResult> embeddingItems;
-
-    @Import(value = "newItems", required = false)
-    private List<ScoreResult> newItems;
-
-    @Import(value = "hotItems", required = false)
-    private List<ScoreResult> hotItems;
+    @Override
+    protected Map<String, String> legacyChannels() {
+        return LEGACY;
+    }
 
     @Import("filterItemSet")
     private Set<String> filterItemSet;
@@ -96,20 +100,10 @@ public class CombineNode extends AbstractCombineNode {
         Set<String> triggerItemSet =
             requestTrigger.triggerItems().stream().map(RequestTrigger.TriggerItem::id).collect(Collectors.toSet());
 
-        Map<String, List<ScoreResult>> fallback = new LinkedHashMap<>();
-        fallback.put(CHANNEL_I2I, i2iItems);
-        fallback.put(CHANNEL_EMBEDDING, embeddingItems);
-        fallback.put(CHANNEL_HOT, hotItems);
-        fallback.put(CHANNEL_NEW, newItems);
-        // A timed-out recall publishes no result. Empty lists still count as successful responses.
-        List<String> channels = config.getContent().getRecallTypes();
-        boolean available =
-            channels == null || channels.isEmpty() ? fallback.values().stream().anyMatch(Objects::nonNull)
-                : channels.stream().anyMatch(name -> context.getData(AbstractRecallNode.CHANNEL_PREFIX + name) != null);
-        if (!available) {
+        MergeResult merged = mergeChannels(context, filterItemSet, blackItemSet, triggerItemSet);
+        // A successful empty list is distinct from a wave in which no recall completed.
+        if (!merged.completed())
             throw new IllegalStateException("no recall channel completed");
-        }
-        MergeResult merged = mergeChannels(context, fallback, filterItemSet, blackItemSet, triggerItemSet);
         Map<String, ScoreResult> candidates = merged.candidates();
         int unavailable = 0;
 

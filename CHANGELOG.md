@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7 — 2026-12-30
+
+- Expose item and user component templates, typed graph ports and a validation endpoint for editable Runtime graphs.
+- Support multiple instances of a recall component with distinct channel names. Reject ambiguous sources, missing dependencies, incompatible connections and cycles before publication.
+- Restore published topologies on restart and retain support for earlier graph snapshots. Keep recommendation API and Kafka event formats unchanged.
+
 ## 0.2.6 — 2026-12-29
 
 - Persist serving graphs, routing and experiment plans in SQLite or PostgreSQL. Verify revisions locally and reject stale publications.

@@ -3,10 +3,14 @@ package com.openrec.graph;
 import java.util.Collections;
 import java.util.List;
 
+import com.openrec.graph.data.DataKey;
+
 /** Immutable request seeds shared by parallel recall and combine nodes. */
 public record RequestTrigger(List<TriggerItem> triggerItems, List<TriggerUser> triggerUsers, String triggerSelf,
     String triggerQuery) {
     public static final String KEY = "requestTrigger";
+
+    public static final DataKey<RequestTrigger> INPUT = DataKey.of(KEY, RequestTrigger.class);
 
     public record TriggerItem(String id, double score) {
     }
@@ -44,8 +48,8 @@ public record RequestTrigger(List<TriggerItem> triggerItems, List<TriggerUser> t
 
     /** Older custom graphs without a trigger node may still consume request identity/text. */
     public static RequestTrigger resolve(GraphContext context) {
-        Object trigger = context.getData(KEY);
-        return trigger instanceof RequestTrigger ? (RequestTrigger)trigger : fromParams(context);
+        RequestTrigger trigger = context.getData(INPUT);
+        return trigger == null ? fromParams(context) : trigger;
     }
 
     private static String nonBlank(String value) {

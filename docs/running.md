@@ -22,8 +22,8 @@ OpenAPI is available at `/v3/api-docs` and Swagger UI at `/swagger-ui.html`.
 ```shell
 mvn clean package -DskipTests
 mkdir -p server/plugins
-cp contrib/target/rec-contrib-0.2.6.jar server/plugins/
-(cd server && java -jar target/rec-server-0.2.6.jar \
+cp contrib/target/rec-contrib-0.2.7.jar server/plugins/
+(cd server && java -jar target/rec-server-0.2.7.jar \
   --spring.profiles.active=standalone)
 ```
 
@@ -35,14 +35,14 @@ under the server working directory:
 
 ```shell
 mkdir -p server/plugins
-cp contrib/target/rec-contrib-0.2.6.jar server/plugins/
+cp contrib/target/rec-contrib-0.2.7.jar server/plugins/
 ```
 
 Alternatively, set an explicit path:
 
 ```shell
 java -Dopenrec.operation.plugin=/path/to/rec-contrib.jar \
-  -jar server/target/rec-server-0.2.6.jar \
+  -jar server/target/rec-server-0.2.7.jar \
   --spring.profiles.active=standalone
 ```
 
@@ -61,8 +61,8 @@ docker compose -f docker-compose.cluster.yml up -d --build --wait
 - Cluster publishes push mutations to Kafka, calls rank-engine, and expects clients to report real
   exposures.
 
-The complete initialization and acceptance flows live in `openrec/standalone` and
-`openrec/cluster`.
+The complete initialization and acceptance flows live in `openrec/deploy/standalone` and
+`openrec/deploy/cluster`.
 
 The Linux container launcher prepares space for 1,024 file descriptors before
 starting the JVM. This keeps the first few waves of new connections from

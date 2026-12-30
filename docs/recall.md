@@ -44,13 +44,21 @@ this shared object. Independent `triggerItems`/`triggerUsers` exports are remove
 custom nodes must import `requestTrigger` and access its fields. Query-title, UserCF U2I, and both search
 channels run after `user_trigger` and feed `combine`. Missing user IDs skip history
 lookup and user-based recall; query-only requests can still run text/vector recall.
-Custom graphs without a trigger retain request-parameter fallback.
+Search, query embedding, U2I and U2U nodes declare an optional trigger input. They can read
+request parameters directly in older custom graphs. Nodes that require the trigger, including
+both combine nodes, still need a connected producer.
 Both search nodes consume the shared query (or their configured custom query parameter). They filter text-search
 candidates by the request scene and return item IDs or user IDs respectively.
 
-Each recall node retains its fixed `@Export` for older graphs and also writes
-`recall:<recallType>`. The default `CombineNode` reads the dynamic keys listed in `recallTypes`, so
-multiple instances of `I2iNode` can coexist without overwriting the data consumed by combination.
+Each source declares a `List<ScoreResult>` output named `recall:<recallType>`. The compiler binds
+each entry in `combine.content.recallTypes` to one reachable source. The list sets merge order.
+Duplicate source identities, repeated entries and missing or unreachable channels reject
+publication. Disabled or timed-out sources may omit their values at execution.
+
+The two item I2I nodes share one implementation and have distinct channel names. Legacy item
+graphs can still use fixed exports when no channel list is configured and each alias has one
+producer. Use explicit channel names when adding another instance of the same node type.
+The user graph requires a nonempty channel list.
 
 ## Recall store
 
@@ -95,7 +103,7 @@ is an error. Restore the index before restarting readers after data loss.
 When upgrading, replay the latest mutations including tombstones. Existing
 Redis sorted sets for New are ignored.
 
-`rec-console` may publish complete item and user serving graphs through protected internal APIs.
-The server validates registered node creation, typed contracts, edge references, and cycles, then atomically switches new
-requests of the corresponding target type to the compiled plan. In-flight requests continue with
-their existing snapshot.
+Use the protected graph `POST` endpoint for updates to existing nodes. To add
+or remove sources, submit the full topology through `PUT`. See
+[component and dependency rules](graphs.md#component-and-dependency-rules)
+for required edges and channel references.

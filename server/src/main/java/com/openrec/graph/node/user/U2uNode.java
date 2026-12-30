@@ -1,17 +1,20 @@
 package com.openrec.graph.node.user;
 
-import com.openrec.graph.node.AbstractRecallNode;
-
 import static com.openrec.graph.RecParams.SCENE;
 
 import java.util.List;
+import java.util.Set;
+
+import org.springframework.beans.factory.annotation.Autowired;
+
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.RequestTrigger;
 import com.openrec.graph.config.NodeConfig;
 import com.openrec.graph.config.U2uConfig;
+import com.openrec.graph.data.DataKey;
+import com.openrec.graph.node.AbstractRecallNode;
 import com.openrec.proto.model.ScoreResult;
 import com.openrec.service.recall.RecallStore;
-import org.springframework.beans.factory.annotation.Autowired;
 
 /** Reads one behaviour- or profile-based user similarity channel. */
 public class U2uNode extends AbstractRecallNode<U2uConfig> {
@@ -20,6 +23,11 @@ public class U2uNode extends AbstractRecallNode<U2uConfig> {
 
     public U2uNode(NodeConfig nodeConfig) {
         super(nodeConfig);
+    }
+
+    @Override
+    public Set<DataKey<?>> optionalInputs() {
+        return Set.of(RequestTrigger.INPUT);
     }
 
     @Override

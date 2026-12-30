@@ -1,7 +1,16 @@
-# rec-server v0.2.6
+# OpenRec Recommendation Server v0.2.7
 
-- Persist serving graphs, routing and experiment plans in SQLite or PostgreSQL. Verify revisions locally and reject stale publications.
-- Recover pending Cluster experiment decisions and outcomes from a per-instance SQLite outbox after a restart.
-- Separate runtime and recommendation readiness. Add optional per-target concurrency limits, failure protection and metrics. Existing recommendation policies stay in place.
+- Expose item and user component templates, typed graph ports and a validation endpoint for editable Runtime graphs.
+- Support multiple instances of a recall component with distinct channel names. Reject ambiguous sources, missing dependencies, incompatible connections and cycles before publication.
+- Restore published topologies on restart and retain support for earlier graph snapshots. Keep recommendation API and Kafka event formats unchanged.
 
-For deployment and rollback, follow the [OpenRec v0.2.6 release notes](https://github.com/open-rec/openrec/blob/v0.2.6/RELEASE_NOTES.md).
+## Upgrade and rollback
+
+Upgrade every serving replica before publishing graphs from the new console.
+Use the [graph API](https://github.com/open-rec/rec-server/blob/v0.2.7/docs/graphs.md)
+to validate the complete graph, publish with the current revision and check
+synchronization and readiness on all replicas.
+
+Build the operation plugin and server together. Back up runtime storage and
+pending experiment outboxes before switching. For rollback, restore a graph
+that the earlier version supports before downgrading the server and plugin.

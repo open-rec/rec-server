@@ -3,10 +3,6 @@ package com.openrec.graph.data;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
 
 /** Immutable output value committed atomically after successful completion. */
 public final class NodeOutput {
@@ -49,19 +45,8 @@ public final class NodeOutput {
         public <T> Builder put(DataKey<T> key, T value) {
             if (value == null)
                 throw new IllegalArgumentException("node output cannot be null: " + key);
-            key.getType().cast(value);
-            values.put(key, freeze(value));
+            values.put(key, key.snapshot(value));
             return this;
-        }
-
-        private static Object freeze(Object value) {
-            if (value instanceof List)
-                return Collections.unmodifiableList(new ArrayList<>((List<?>)value));
-            if (value instanceof Set)
-                return Collections.unmodifiableSet(new LinkedHashSet<>((Set<?>)value));
-            if (value instanceof Map)
-                return Collections.unmodifiableMap(new LinkedHashMap<>((Map<?, ?>)value));
-            return value;
         }
 
         public Builder result(Object value) {

@@ -11,14 +11,6 @@
       }
     },
     {
-      "name": "user_feature",
-      "clazz": "com.openrec.graph.node.user.UserFeatureNode",
-      "configClazz": null,
-      "open": true,
-      "timeout": 20,
-      "content": null
-    },
-    {
       "name": "filter",
       "clazz": "com.openrec.graph.node.user.FilterNode",
       "configClazz": "com.openrec.graph.config.FilterConfig",
@@ -204,10 +196,6 @@
     },
     {
       "from": "combine",
-      "to": "rank"
-    },
-    {
-      "from": "user_feature",
       "to": "rank"
     },
     {

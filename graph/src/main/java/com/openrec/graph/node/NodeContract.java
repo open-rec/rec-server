@@ -8,10 +8,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.openrec.graph.data.DataKey;
 import com.openrec.graph.tools.anno.Export;
 import com.openrec.graph.tools.anno.Import;
 
-/** Immutable reflection metadata shared by graph compilation and node execution. */
+/** Immutable field and explicit port metadata shared by graph compilation and node execution. */
 public final class NodeContract {
 
     private final List<Port> imports;
@@ -23,6 +24,14 @@ public final class NodeContract {
     }
 
     public static NodeContract inspect(Class<?> nodeClass) {
+        return inspect(nodeClass, null);
+    }
+
+    public static NodeContract inspect(Node node) {
+        return inspect(node.getClass(), node);
+    }
+
+    private static NodeContract inspect(Class<?> nodeClass, Node node) {
         Map<String, Port> imports = new LinkedHashMap<>();
         Map<String, Port> exports = new LinkedHashMap<>();
         List<Class<?>> hierarchy = new ArrayList<>();
@@ -39,6 +48,18 @@ public final class NodeContract {
                 if (exported != null)
                     add(exports, new Port(exported.value(), field, true), "export", nodeClass);
             }
+        }
+        if (node != null) {
+            if (node instanceof TypedNode && (!imports.isEmpty() || !exports.isEmpty()))
+                throw new IllegalArgumentException(nodeClass.getName() + " mixes field annotations and TypedNode");
+            for (DataKey<?> key : node.requiredInputs())
+                add(imports, new Port(key, true, true), "import", nodeClass);
+            for (DataKey<?> key : node.connectedInputs())
+                add(imports, new Port(key, true, false), "import", nodeClass);
+            for (DataKey<?> key : node.optionalInputs())
+                add(imports, new Port(key, false, false), "import", nodeClass);
+            for (DataKey<?> key : node.outputs())
+                add(exports, new Port(key, true, true), "export", nodeClass);
         }
         return new NodeContract(new ArrayList<>(imports.values()), new ArrayList<>(exports.values()));
     }
@@ -68,10 +89,22 @@ public final class NodeContract {
         private final String name;
         private final Field field;
         private final boolean required;
+        private final boolean connected;
+        private final DataKey<?> key;
+
+        private Port(DataKey<?> key, boolean connected, boolean required) {
+            this.name = key.getName();
+            this.key = key;
+            this.field = null;
+            this.connected = connected;
+            this.required = required;
+        }
 
         private Port(String name, Field field, boolean required) {
             this.name = name == null ? "" : name.trim();
             this.field = field;
+            this.key = null;
+            this.connected = required;
             this.required = required;
             this.field.setAccessible(true);
         }
@@ -81,11 +114,19 @@ public final class NodeContract {
         }
 
         public Type type() {
-            return field.getGenericType();
+            return field != null ? field.getGenericType() : key.genericType();
         }
 
         public Class<?> rawType() {
-            return field.getType();
+            return field != null ? field.getType() : key.getType();
+        }
+
+        public boolean connected() {
+            return connected;
+        }
+
+        public DataKey<?> key() {
+            return key;
         }
 
         public boolean required() {

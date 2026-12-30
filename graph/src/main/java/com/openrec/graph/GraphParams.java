@@ -10,8 +10,20 @@ public class GraphParams {
 
     private Map<String, Object> params;
 
+    private boolean shared;
+
     public GraphParams() {
-        this.params = Maps.newHashMap();
+        params = Maps.newHashMap();
+    }
+
+    private GraphParams(Map<String, Object> params) {
+        this.params = params;
+        shared = true;
+    }
+
+    /** Node-local additions must not change the request observed by a sibling or a later wave. */
+    GraphParams fork() {
+        return new GraphParams(params);
     }
 
     public String getValueToString(String key) {
@@ -43,6 +55,10 @@ public class GraphParams {
     }
 
     public void put(String key, Object value) {
+        if (shared) {
+            params = Maps.newHashMap(params);
+            shared = false;
+        }
         params.put(key, value);
     }
 
@@ -51,6 +67,7 @@ public class GraphParams {
     }
 
     public void clear() {
-        params.clear();
+        params = Maps.newHashMap();
+        shared = false;
     }
 }

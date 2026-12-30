@@ -183,7 +183,7 @@ public class RecommendationReadiness {
         boolean ready = isReady();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ready", ready);
-        result.put("runtimeSynchronized", !experiments.runtimeStale());
+        result.put("runtimeSynchronized", experiments.runtimeSynchronized());
         result.put("state", "READY".equals(state) && !ready ? "STALE" : state);
         result.put("attempts", attempts);
         result.put("consecutiveSuccesses", consecutiveSuccesses);
@@ -236,6 +236,13 @@ public class RecommendationReadiness {
         registry.gauge("openrec_recommend_ready", this, gate -> gate.isReady() ? 1 : 0);
     }
 
+    /** Signals a definite rejection before commit, distinct from a storage or transport failure. */
+    public static final class CandidateRejected extends ResponseStatusException {
+        private CandidateRejected(Throwable cause) {
+            super(HttpStatus.SERVICE_UNAVAILABLE, "candidate failed readiness", cause);
+        }
+    }
+
     /** Prepare an unpublished candidate without closing the current gate. Discard if samples change. */
     public Runnable prepare(AbExperimentService candidate) {
         var captured = samples;
@@ -268,7 +275,7 @@ public class RecommendationReadiness {
         } catch (Exception e) {
             if (e instanceof InterruptedException)
                 Thread.currentThread().interrupt();
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "candidate failed readiness", e);
+            throw new CandidateRejected(e);
         }
         return () -> {
             synchronized (this) {

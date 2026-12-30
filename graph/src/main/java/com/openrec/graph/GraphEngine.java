@@ -14,14 +14,14 @@ import java.util.concurrent.TimeUnit;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 
 import com.openrec.graph.config.NodeConfig;
+import com.openrec.graph.data.NodeInput;
+import com.openrec.graph.data.NodeOutput;
 import com.openrec.graph.node.FailurePolicy;
 import com.openrec.graph.node.InlineNode;
 import com.openrec.graph.node.Node;
 import com.openrec.graph.node.NodeContract;
 import com.openrec.graph.node.NodeStatus;
 import com.openrec.graph.node.TypedNode;
-import com.openrec.graph.data.NodeInput;
-import com.openrec.graph.data.NodeOutput;
 import com.openrec.graph.trace.GraphExecutionTrace;
 import com.openrec.graph.trace.GraphTraceContext;
 import com.openrec.graph.trace.GraphTraceObserver;
@@ -108,6 +108,8 @@ public class GraphEngine {
         long graphStartedNanos = System.nanoTime();
         long deadlineNanos = deadlineMillis == Long.MAX_VALUE ? Long.MAX_VALUE
             : System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, deadlineMillis));
+        nodeStatuses.clear();
+        context.begin(plan);
         Node[] nodes = new Node[plan.size()];
         NodeExecution[] executions = new NodeExecution[plan.size()];
         for (int index = 0; index < nodes.length; index++) {
@@ -137,7 +139,7 @@ public class GraphEngine {
                     }
                     long timeout = Math.max(nodes[index].getTimeout(), nodeTimeoutFloorMillis);
                     execution.bind(latch, timeout, deadlineNanos);
-                    submit(execution, plan.getNodeContract(index));
+                    submit(execution, index, plan.bindings(index).contract());
                 }
                 await(latch, ready, executions);
 
@@ -173,28 +175,29 @@ public class GraphEngine {
         }
     }
 
-    private void submit(NodeExecution execution, NodeContract contract) {
+    private void submit(NodeExecution execution, int index, NodeContract contract) {
         try {
             Runnable task = () -> {
                 if (!execution.started())
                     return;
                 long start = System.currentTimeMillis();
                 try {
-                    if (execution.node instanceof TypedNode) {
-                        TypedNode typed = (TypedNode)execution.node;
-                        NodeInput input = context.snapshot(typed.requiredInputs());
-                        NodeOutput output = typed.execute(input);
-                        if (output == null)
+                    GraphContext local = context.invocation(index);
+                    int inputCount;
+                    Map<String, Object> output;
+                    if (execution.node instanceof TypedNode typed) {
+                        NodeInput input = local.inputs(contract);
+                        NodeOutput produced = typed.execute(input);
+                        if (produced == null)
                             throw new IllegalStateException("typed node returned null output");
-                        execution.succeed(() -> context.commit(output), input.size(), valueCount(output.values()));
+                        inputCount = input.size();
+                        output = local.finish(produced, contract);
                     } else {
-                        GraphContext localContext = context.forkExecution();
-                        int inputCount = localContext.importNodeData(execution.node, contract);
-                        execution.node.run(localContext);
-                        Map<String, Object> output = localContext.extractNodeData(execution.node, contract);
-                        execution.succeed(() -> context.commitExecution(localContext, output), inputCount,
-                            valueCount(output));
+                        inputCount = local.importNodeData(execution.node, contract);
+                        execution.node.run(local);
+                        output = local.finish(execution.node, contract);
                     }
+                    execution.succeed(() -> context.publish(local, output), inputCount, valueCount(output));
                 } catch (Throwable error) {
                     // A slow log sink must not turn a known failure into a timeout.
                     execution.fail(error);
@@ -275,6 +278,11 @@ public class GraphEngine {
         return context.getData(key);
     }
 
+    /** Inspect a specific producer even if other branches use the same port name. */
+    public Object getNodeData(String nodeName, String key) {
+        return context.getNodeData(nodeName, key);
+    }
+
     public GraphExecutionTrace getTrace() {
         return trace;
     }
@@ -293,7 +301,12 @@ public class GraphEngine {
 
     private static int valueCount(Map<?, ?> values) {
         int count = 0;
+        // A legacy alias and its named recall channel can reference the same batch.
+        var batches = values.size() > 1 ? new java.util.IdentityHashMap<>(values.size()) : null;
         for (Object value : values.values()) {
+            if (batches != null && (value instanceof java.util.Collection || value instanceof Map)
+                && batches.put(value, Boolean.TRUE) != null)
+                continue;
             if (value instanceof java.util.Collection)
                 count += ((java.util.Collection<?>)value).size();
             else if (value instanceof Map)

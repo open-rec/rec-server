@@ -7,12 +7,14 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import com.openrec.ab.AbExperimentService;
 import com.openrec.graph.GraphConfig;
+import com.openrec.graph.RecTemplate;
+import com.openrec.graph.ServingTopology;
+import com.openrec.graph.ServingNodeRegistryConfig;
+import com.openrec.graph.config.NodeConfig;
 import com.openrec.graph.config.OperationConfig;
 import com.openrec.plugin.OperationRuleManager;
-import com.openrec.graph.RecTemplate;
-import com.openrec.graph.config.NodeConfig;
-import com.openrec.ab.AbExperimentService;
 import com.openrec.util.JsonUtil;
 
 @Service
@@ -37,8 +39,34 @@ public class ServingGraphService {
 
     public Map<String, Object> activate(String targetType, String experiment, String graphJson,
         String requestedVersion) {
-        GraphConfig parsed = RecTemplate.parse(graphJson);
-        GraphConfig merged = mergeNodeConfigs(abExperimentService.graph(targetType, experiment), parsed);
+        GraphConfig current = abExperimentService.graph(targetType, experiment);
+        Set<String> names = new HashSet<>();
+        current.getNodes().forEach(node -> names.add(node.getName()));
+        GraphConfig merged = mergeNodeConfigs(current, RecTemplate.parse(graphJson, names));
+        return publish(targetType, experiment, merged, requestedVersion);
+    }
+
+    public Map<String, Object> check(String target, String graphJson) {
+        GraphConfig graph = RecTemplate.parse(graphJson);
+        ServingTopology.validate(target, graph);
+        validate(graph);
+        abExperimentService.validate(graph);
+        return Map.of("nodes", graph.getNodes().size(), "edges", graph.getEdges().size(), "checksum",
+            sha256(JsonUtil.objToJson(graph)));
+    }
+
+    /** Full replacement is explicit. A missing node in a patch must never delete it. */
+    public Map<String, Object> replace(String target, String experiment, String json, String version, String expected) {
+        abExperimentService.plan(target, experiment);
+        if (expected != null && !expected.equals(abExperimentService.status(target, experiment).get("checksum")))
+            throw new IllegalArgumentException("runtime changed, reload before publishing");
+        GraphConfig graph = RecTemplate.parse(json);
+        ServingTopology.validate(target, graph);
+        return publish(target, experiment, graph, version);
+    }
+
+    private Map<String, Object> publish(String targetType, String experiment, GraphConfig merged,
+        String requestedVersion) {
         validate(merged);
         String canonical = JsonUtil.objToJson(merged);
         abExperimentService.activate(targetType, experiment, merged,
@@ -64,7 +92,10 @@ public class ServingGraphService {
         GraphConfig merged = new GraphConfig();
         List<NodeConfig> nodes = new ArrayList<>();
         for (NodeConfig config : current.getNodes()) {
-            nodes.add(updates.containsKey(config.getName()) ? updates.get(config.getName()) : config);
+            NodeConfig next = updates.getOrDefault(config.getName(), config);
+            if (ServingNodeRegistryConfig.component(next) != ServingNodeRegistryConfig.component(config))
+                throw new IllegalArgumentException("a node patch cannot replace its component: " + config.getName());
+            nodes.add(next);
         }
         merged.setNodes(nodes);
         merged.setEdges(current.getEdges());
@@ -111,7 +142,6 @@ public class ServingGraphService {
                 throw new IllegalArgumentException("unknown operation rule: " + rule.getOperationName());
             }
         }
-        abExperimentService.validate(graph);
     }
 
     private static String sha256(String value) {

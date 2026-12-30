@@ -1,14 +1,14 @@
 package com.openrec.graph.node.user;
 
-import com.openrec.graph.node.AbstractCombineNode;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.RequestTrigger;
 import com.openrec.graph.config.NodeConfig;
+import com.openrec.graph.node.AbstractCombineNode;
 import com.openrec.graph.tools.anno.Export;
 import com.openrec.graph.tools.anno.Import;
 import com.openrec.proto.model.ScoreResult;
@@ -34,8 +34,7 @@ public class CombineNode extends AbstractCombineNode {
         if (!requestTrigger.triggerSelf().isEmpty()) {
             excluded.add(requestTrigger.triggerSelf());
         }
-        MergeResult merged =
-            mergeChannels(context, java.util.Collections.emptyMap(), filterUserSet, blackUserSet, excluded);
+        MergeResult merged = mergeChannels(context, filterUserSet, blackUserSet, excluded);
         candidates = new ArrayList<>(merged.candidates().values());
         candidates.sort(Comparator.comparingDouble(ScoreResult::getScore).reversed().thenComparing(ScoreResult::getId));
         int size = Math.min(config.getContent().getSize(), candidates.size());
