@@ -12,6 +12,12 @@ The `experience` endpoint performs read-only evaluation for the demo. Standalone
 diagnostic buffer. Cluster delivers decisions and outcomes asynchronously to topic `experiment`
 (configurable with `openrec.experiment.topic`).
 
+`ExperimentRouter` selects a single runtime and attribution context for each request.
+`RuntimeRegistry` tracks published plans, versions and warmup state for item and user targets.
+`AbExperimentService` coordinates routing and publication. A manual route needs its own
+warmup through the routing API. An experiment arm is verified when the plan is installed.
+A rejected change leaves the previous plan active.
+
 ## Offline replay and item DAG experiments
 
 For an isolated evaluation process, set `OPENREC_REPLAY_EPOCH_SECONDS` to the split cutoff
@@ -47,16 +53,20 @@ The default graph retains the weighted rule.
 
 Set `OPENREC_RUNTIME_JDBC` to a local SQLite JDBC URL for a single process, or the
 same PostgreSQL database on all replicas together with `OPENREC_METADATA_USER` and
-`OPENREC_METADATA_PASSWORD`. The Compose files supply these settings. Omitting the URL
-keeps the in-memory backend for direct development runs.
+`OPENREC_METADATA_PASSWORD`. The Compose files supply these settings. An explicitly
+empty URL keeps the in-memory backend. Direct runs default to this mode.
 
 The writer compiles a candidate, verifies prepared routes and commits a checksummed,
 append-only revision. Concurrent inserts for the same successor return HTTP 409.
 Followers poll every two seconds. Check `GET /internal/serving-graph/sync` with the
 management token for the applied revision, desired revision and last successful check.
 `/ready/runtime` indicates whether local configuration is usable. Use `/ready` for
-recommendation traffic. A database outage leaves a verified local snapshot in use and
-blocks publication. A missing or invalid snapshot blocks new startup.
+recommendation traffic. An empty database is initialized with the local serving graphs.
+During a database outage, a warm instance keeps its verified snapshot and publications
+fail. Before the first snapshot, a cold instance logs the outage and warms the local
+graphs. The sync endpoint reports `usingDefaults=true` and `synchronized=false` until
+recovery. Once a publication is known, a corrupt, missing or regressed revision
+blocks readiness. Restore the database or publish a valid successor.
 
 Cluster Compose sets `OPENREC_EXPERIMENT_OUTBOX` to a per-instance SQLite file.
 `OPENREC_EXPERIMENT_CAPACITY` defaults to 100000 rows. Never mount the same outbox on

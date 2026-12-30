@@ -71,6 +71,7 @@ public class RankFallbackTest {
             context.setWarmup(false);
             rank.run(context);
             assertSame(recalled, context.extractNodeData(rank).get(user ? "rankUsers" : "rankItems"));
+            assertEquals(Boolean.TRUE, context.extractNodeData(rank).get("rankFallback"));
             context.setWarmup(true);
             when(service.isOpen()).thenReturn(false);
             rank.run(context);

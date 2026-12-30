@@ -6,6 +6,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import com.openrec.graph.GraphConfig;
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.GraphPlan;
+import com.openrec.graph.config.I2iConfig;
 import com.openrec.graph.config.NodeConfig;
 import com.openrec.graph.config.RecallConfig;
 import com.openrec.graph.node.AbstractRecallNode;
@@ -78,7 +79,7 @@ public class RecallDiagnosticsTest {
         node.setClazz(Recall.class.getName());
         node.setOpen(open);
         node.setTimeout(1000);
-        RecallConfig content = new RecallConfig();
+        RecallConfig content = new I2iConfig();
         content.setRecallType(channel);
         content.setTableName(mode);
         node.setContent(content);

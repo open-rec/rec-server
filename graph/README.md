@@ -77,19 +77,26 @@ there is no per-node executor selection.
 {
   "nodes": [
     {
-      "name": "hot",
-      "type": "item.hot",
-      "configClazz": "com.openrec.graph.config.HotConfig",
+      "name": "source",
+      "type": "source",
       "open": true,
-      "timeout": 100,
-      "content": {"size": 1000}
+      "timeout": 100
+    },
+    {
+      "name": "count",
+      "type": "count",
+      "open": true,
+      "timeout": 50
     }
   ],
   "edges": [
-    {"from": "hot", "to": "combine"}
+    {"from": "source", "to": "count"}
   ]
 }
 ```
+
+Register both types in your application. In this example the source exports a
+`List<String>` named `labels` and the count node returns its size.
 
 | Field | Purpose |
 |---|---|
@@ -112,25 +119,17 @@ data-contract validation all happen in `GraphPlan.compile(...)`.
 Most server nodes extend `AbstractSyncNode<C>`:
 
 ```java
-public class HotNode extends AbstractSyncNode<HotConfig> {
+public class CountNode extends AbstractSyncNode<Void> {
+    @Import("labels")
+    private List<String> labels;
 
-    @Import("triggerItems")
-    private List<ScoreResult> triggerItems;
-
-    @Export("hotItems")
-    private List<ScoreResult> hotItems = Lists.newArrayList();
-
-    public HotNode(NodeConfig nodeConfig) {
-        super(nodeConfig);
+    public CountNode(NodeConfig<?> config) {
+        super(config);
     }
 
     @Override
     public void run(GraphContext context) {
-        if (!config.isOpen()) {
-            return;
-        }
-        String scene = context.getParams().getValueToString("scene");
-        // Populate hotItems.
+        context.setResult(labels.size());
     }
 }
 ```
@@ -141,29 +140,28 @@ graphs containing `clazz` remain supported through registered class-name aliases
 
 ### Data exchange
 
-The field annotation API is the primary concise contract for server nodes. Before a node runs,
-fields annotated with `@Import("key")` are populated from `GraphContext`. After it finishes,
-`@Export("key")` fields are published. `GraphPlan.compile(...)` reflects these fields once and
-validates that every required import has a reachable upstream export with a compatible Java type,
-including generic arguments such as `List<ScoreResult>`. Duplicate or blank ports are rejected.
-The compiled contract is reused for request execution, so fields are not rescanned for every node
-invocation.
+Each invocation has its own output slot. At compile time, each declared input binds to
+one reachable producer by name and Java type, including generic arguments. The engine rejects
+ambiguous inputs even when both producers export the same type. Unrelated branches may reuse
+a name. The engine publishes a node's outputs only on success, so a late completion cannot
+replace an earlier result.
 
-Imports are required by default. Use `@Import(value = "key", required = false)` only when a node
-explicitly handles a missing value. A missing required value at runtime fails that node instead of
-silently injecting `null`.
+| Input declaration | Producer required in graph | Value required at execution |
+|---|---|---|
+| `@Import("labels")` or `requiredInputs()` | Yes | Yes |
+| `connectedInputs()` | Yes | No |
+| `@Import(value = "labels", required = false)` or `optionalInputs()` | No | No |
 
-`TypedNode` remains available for nodes that benefit from immutable `NodeInput`/`NodeOutput`
-snapshots. Such nodes declare `DataKey<T>` inputs and outputs, and the engine commits their complete
-output only after the node reaches `SUCCESS`.
+Use `@Export("labels")` on a field or declare `DataKey.listOf("labels", String.class)` in
+`outputs()`. An annotated producer can feed a `TypedNode` and a typed producer can feed a field
+import. A `TypedNode` uses `NodeInput` and `NodeOutput` exclusively. The engine rejects undeclared
+typed outputs. List, set and map snapshots protect the collection structure. Copy mutable
+elements before modifying them.
 
-Nodes may also call `context.addData(key, value)` and `context.getData(key)` for keys chosen at
-runtime. `rec-server` uses this for configurable recall channels while retaining fixed annotation
-exports for backward compatibility. A later write to the same key replaces the earlier value.
-
-Initialize exported collections when an open node can legitimately produce no values. A failed,
-skipped, or timed-out producer does not publish output, so a required downstream import fails
-explicitly according to the graph's failure policy.
+For configurable channels, declare the keys on the node and read or write them through
+`context.getData(key)` and `context.addData(key, value)`. The legacy string lookup can read
+outputs from ancestors. For diagnostics, `engine.getNodeData("source", "labels")` selects a
+specific producer. An unqualified lookup with multiple matching outputs throws an exception.
 
 ### Request parameters and result
 
@@ -175,8 +173,9 @@ engine.addParam("scene", "home");
 String scene = context.getParams().getValueToString("scene");
 ```
 
-The terminal node calls `context.setResult(value)`; the caller retrieves it with
-`engine.getResult()`.
+Parameters added by a node are local to that invocation. Use an output port to share
+data with descendants. The terminal node calls `context.setResult(value)` and the caller
+retrieves it with `engine.getResult()`.
 
 ## Execution and timeout behavior
 

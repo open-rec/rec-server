@@ -224,14 +224,6 @@
       }
     },
     {
-      "name": "item_feature",
-      "clazz": "com.openrec.graph.node.item.ItemFeatureNode",
-      "configClazz": null,
-      "open": true,
-      "timeout": 50,
-      "content": null
-    },
-    {
       "name": "operation",
       "clazz": "com.openrec.graph.node.item.OperationNode",
       "configClazz": "com.openrec.graph.config.OperationConfig",
@@ -343,10 +335,6 @@
     },
     {
       "from": "user_feature",
-      "to": "rank"
-    },
-    {
-      "from": "item_feature",
       "to": "rank"
     },
     {

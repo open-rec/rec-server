@@ -9,7 +9,9 @@ public final class NodeInput {
     private final Map<DataKey<?>, Object> values;
 
     public NodeInput(Map<DataKey<?>, Object> values) {
-        this.values = Collections.unmodifiableMap(new LinkedHashMap<>(values));
+        Map<DataKey<?>, Object> snapshot = new LinkedHashMap<>();
+        values.forEach((key, value) -> snapshot.put(key, key.snapshot(value)));
+        this.values = Collections.unmodifiableMap(snapshot);
     }
 
     public <T> T require(DataKey<T> key) {

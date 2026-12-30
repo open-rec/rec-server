@@ -39,6 +39,79 @@ public class RuntimeRecoveryTest {
     }
 
     @Test
+    public void runtimeIsOptionalAndRecoversAfterColdStart() throws Exception {
+        var local = replica();
+        var disabled = sync(local, "");
+        disabled.poll();
+        Assert.assertFalse(local.runtimeStale());
+        Assert.assertEquals(false, disabled.status().get("managed"));
+        disabled.close();
+        var directory = new java.io.File(folder.getRoot(), "offline");
+        String url = "jdbc:sqlite:" + new java.io.File(directory, "runtime.db");
+        var follower = replica();
+        var reader = sync(follower, url);
+        Assert.assertTrue(follower.runtimeStale());
+        reader.poll();
+        Assert.assertFalse(follower.runtimeStale());
+        Assert.assertFalse(follower.runtimeSynchronized());
+        Assert.assertEquals(true, reader.status().get("usingDefaults"));
+        Assert.assertEquals(false, reader.status().get("synchronized"));
+        var failure = Assert.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            () -> reader.update(c -> c.create("uncommitted")));
+        Assert.assertEquals(503, failure.getStatusCode().value());
+        Assert.assertTrue(directory.mkdir());
+        var writer = sync(replica(), url);
+        writer.update(c -> c.create("published"));
+        reader.poll();
+        Assert.assertFalse(follower.runtimeStale());
+        Assert.assertEquals(true, reader.status().get("synchronized"));
+        Assert.assertEquals(false, reader.status().get("usingDefaults"));
+        var experiments = (Map<?, ?>)follower.status().get("experiments");
+        Assert.assertTrue(experiments.containsKey("published"));
+        Assert.assertFalse(experiments.containsKey("uncommitted"));
+        reader.close();
+        writer.close();
+    }
+
+    @Test
+    public void disabledRouteSurvivesTopologyReplacementAndReplicaRestart() throws Exception {
+        String url = "jdbc:sqlite:" + folder.newFile();
+        var leader = replica();
+        var writer = sync(leader, url);
+        writer.refresh();
+        var routing = new AbExperimentService.RoutingConfig();
+        routing.setRoutes(Map.of("bucket", "blue"));
+        writer.update(c -> {
+            c.create("blue");
+            c.activate("blue", c.graph("blue"), "v1", "first");
+            c.setEnabled("blue", true);
+            return c.prepareRouting(routing);
+        });
+        var req = new RecommendReq();
+        req.setParams(Map.of("ab", "bucket"));
+        Assert.assertTrue(leader.decide(req, "before").prepared());
+        writer.update(c -> c.setEnabled("blue", false));
+        writer.update(c -> {
+            c.activate("blue", com.openrec.graph.RecTemplate.toGraphConfig(), "v2", "second");
+            return c.status("blue");
+        });
+        var follower = replica();
+        var reader = sync(follower, url);
+        reader.refresh();
+        Assert.assertEquals("default", follower.resolve(req));
+        writer.update(c -> c.setEnabled("blue", true));
+        reader.refresh();
+        for (var server : List.of(leader, follower)) {
+            var decision = server.decide(req, "after");
+            Assert.assertEquals("blue", decision.context().getRuntime());
+            Assert.assertEquals("v2", decision.context().getGraphVersion());
+            Assert.assertTrue(decision.prepared());
+        }
+        reader.close();
+        writer.close();
+    }
+
+    @Test
     public void isolatedPostgres() throws Exception {
         String url = System.getenv("OPENREC_TEST_EMPTY_JDBC");
         org.junit.Assume.assumeTrue(url != null);
@@ -91,6 +164,12 @@ public class RuntimeRecoveryTest {
             Assert.assertThrows(IllegalStateException.class, reader::refresh);
             Assert.assertTrue(follower.runtimeStale());
             Assert.assertEquals(leader.catalog(), follower.catalog());
+            var cold = replica();
+            var invalid = sync(cold, url);
+            invalid.poll();
+            Assert.assertTrue(cold.runtimeStale());
+            Assert.assertFalse(cold.usingDefaults());
+            invalid.close();
         }
     }
 

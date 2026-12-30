@@ -40,14 +40,18 @@ public final class RuntimeCoordinator {
     private volatile long lastSync;
     private volatile long desired;
     private boolean initialized;
+    private boolean snapshotSeen;
+    private Class<?> lastFailure;
 
     public RuntimeCoordinator(AbExperimentService service, MeterRegistry metrics,
         @Value("${OPENREC_RUNTIME_JDBC:}") String url, @Value("${OPENREC_METADATA_USER:}") String user,
         @Value("${OPENREC_METADATA_PASSWORD:}") String password) {
         this.service = service;
         this.url = url;
-        if (url.isBlank())
+        if (url.isBlank()) {
+            log.info("Runtime storage disabled, starting with local serving graphs");
             return;
+        }
         if (url.startsWith("jdbc:postgresql:")) {
             options.setProperty("user", user);
             options.setProperty("password", password);
@@ -57,7 +61,7 @@ public final class RuntimeCoordinator {
             throw new IllegalArgumentException("Invalid runtime JDBC backend");
         service.synchronizedRuntime(false);
         metrics.gauge("openrec_runtime_revision", this, c -> c.revision);
-        metrics.gauge("openrec_runtime_pending", this, c -> c.service.runtimeStale() ? 1 : 0);
+        metrics.gauge("openrec_runtime_pending", this, c -> c.service.runtimeSynchronized() ? 0 : 1);
         metrics.gauge("openrec_runtime_last_sync_seconds", this, c -> c.lastSync);
     }
 
@@ -67,18 +71,28 @@ public final class RuntimeCoordinator {
             executor.scheduleWithFixedDelay(this::poll, 0, 2, TimeUnit.SECONDS);
     }
 
-    private void poll() {
+    synchronized void poll() {
         try {
             refresh();
+            if (lastFailure != null)
+                log.info("Runtime synchronization recovered at revision {}", revision);
+            lastFailure = null;
         } catch (Exception e) {
-            // A control-plane outage must not evict an already verified serving snapshot.
-            log.warn("Runtime synchronization failed at revision {} ({})", revision, e.getClass().getSimpleName());
+            // Only an unavailable store before the first snapshot permits local defaults.
+            if (e instanceof SQLException && !snapshotSeen) {
+                if (lastFailure == null)
+                    log.warn("Runtime storage unavailable, starting with local serving graphs and retrying");
+                service.useLocalDefaults();
+            } else if (lastFailure != e.getClass()) {
+                log.warn("Runtime synchronization failed at revision {} ({})", revision, e.getClass().getSimpleName());
+            }
+            lastFailure = e.getClass();
         }
     }
 
     public Map<String, Object> status() {
         return Map.of("managed", !url.isBlank(), "current", revision, "desired", desired, "lastSync", lastSync,
-            "synchronized", !service.runtimeStale());
+            "synchronized", service.runtimeSynchronized(), "usingDefaults", service.usingDefaults());
     }
 
     private static String digest(String data) {
@@ -102,7 +116,8 @@ public final class RuntimeCoordinator {
             if (rows.next())
                 return;
         }
-        insert(db, 1, service);
+        if (insert(db, 1, service))
+            log.info("No runtime published, initializing revision 1 from local serving graphs");
     }
 
     // A unique, append-only successor implements compare-and-set even across publishers.
@@ -132,7 +147,13 @@ public final class RuntimeCoordinator {
                     service.synchronizedRuntime(false);
                     throw new IllegalStateException("missing runtime snapshot");
                 }
-                desired = rows.getLong(1);
+                snapshotSeen = true;
+                long latest = rows.getLong(1);
+                if (latest <= 0 || latest < desired) {
+                    service.synchronizedRuntime(false);
+                    throw new IllegalStateException("runtime revision regressed");
+                }
+                desired = latest;
                 if (desired == revision) {
                     lastSync = System.currentTimeMillis() / 1000;
                     service.synchronizedRuntime(true);
@@ -140,8 +161,13 @@ public final class RuntimeCoordinator {
                 }
                 service.synchronizedRuntime(false);
                 String data = rows.getString(2);
-                if (desired < revision || !digest(data).equals(rows.getString(3)))
+                if (!digest(data).equals(rows.getString(3)))
                     throw new IllegalStateException("invalid runtime snapshot");
+                if (revision == 0 && data.equals(JsonUtil.objToJson(service.exportState()))) {
+                    log.info("Runtime revision {} matches local serving graphs", desired);
+                    markSynchronized(desired);
+                    return;
+                }
                 state = JsonUtil.jsonToObj(data, AbExperimentService.RuntimeState.class);
             }
         }
@@ -150,6 +176,7 @@ public final class RuntimeCoordinator {
     }
 
     private Runnable prepare(AbExperimentService candidate) {
+        candidate.prepareChangedRoutes();
         return readiness == null ? () -> {
         } : readiness.prepare(candidate);
     }
@@ -157,14 +184,24 @@ public final class RuntimeCoordinator {
     private void adopt(AbExperimentService candidate, long version, Runnable verified) {
         service.commit(candidate);
         verified.run();
+        markSynchronized(version);
+    }
+
+    private void markSynchronized(long version) {
         desired = revision = version;
         lastSync = System.currentTimeMillis() / 1000;
         service.synchronizedRuntime(true);
     }
 
     public synchronized Map<String, Object> update(Function<AbExperimentService, Map<String, Object>> operation) {
-        if (url.isBlank())
-            return operation.apply(service);
+        if (url.isBlank()) {
+            var candidate = service.fork();
+            var result = operation.apply(candidate);
+            var verified = prepare(candidate);
+            service.commit(candidate);
+            verified.run();
+            return result;
+        }
         try {
             refresh();
             var candidate = service.fork();

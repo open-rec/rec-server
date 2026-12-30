@@ -7,7 +7,7 @@ services:
     hostname: rec-server
     restart: unless-stopped
     environment:
-      OPENREC_RUNTIME_JDBC: ${OPENREC_RUNTIME_JDBC:-jdbc:postgresql://postgresql:5432/openrec}
+      OPENREC_RUNTIME_JDBC: ${OPENREC_RUNTIME_JDBC-jdbc:postgresql://postgresql:5432/openrec}
       OPENREC_METADATA_USER: ${OPENREC_METADATA_USER:-openrec}
       OPENREC_METADATA_PASSWORD: ${OPENREC_METADATA_PASSWORD:-openrec-dev-change-me}
       OPENREC_EXPERIMENT_OUTBOX: /var/lib/rec-server/experiments.db

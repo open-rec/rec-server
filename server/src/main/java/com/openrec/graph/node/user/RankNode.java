@@ -1,28 +1,29 @@
 package com.openrec.graph.node.user;
 
-import com.openrec.util.TimeUtil;
 import static com.openrec.graph.RecParams.USER_ID;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
-import java.util.HashMap;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
-import com.google.common.collect.Lists;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.CollectionUtils;
+
+import com.google.common.collect.Lists;
 
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.config.NodeConfig;
 import com.openrec.graph.config.RankConfig;
+import com.openrec.graph.node.AbstractSyncNode;
+import com.openrec.graph.node.RankCandidates;
+import com.openrec.graph.node.RankScoreFusion;
 import com.openrec.graph.tools.anno.Export;
 import com.openrec.graph.tools.anno.Import;
-import com.openrec.graph.node.RankScoreFusion;
-import com.openrec.graph.node.RankCandidates;
-import com.openrec.graph.node.AbstractSyncNode;
 import com.openrec.proto.model.ScoreResult;
 import com.openrec.service.rank.RankService;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.openrec.util.TimeUtil;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -34,6 +35,9 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
 
     @Import("userCandidates")
     private List<ScoreResult> userCandidates;
+
+    @Export("rankFallback")
+    private Boolean rankFallback = false;
 
     @Export("rankUsers")
     private List<ScoreResult> rankUsers;
@@ -71,6 +75,7 @@ public class RankNode extends AbstractSyncNode<RankConfig> {
             if (context.isWarmup())
                 throw new IllegalStateException("user rank failed during recommendation warmup", error);
             rankUsers = userCandidates;
+            rankFallback = true;
             log.warn("user rank failed with exception: {}", ExceptionUtils.getStackTrace(error));
         }
     }

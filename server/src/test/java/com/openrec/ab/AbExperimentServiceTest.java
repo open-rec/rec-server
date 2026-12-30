@@ -13,6 +13,30 @@ import com.openrec.service.rec.RecService;
 public class AbExperimentServiceTest {
 
     @Test
+    public void commitInstallsOnlyTheValidatedPlanAndFailureLeavesTheActiveDecisionIntact() {
+        RecService rec = new RecService();
+        var service = new AbExperimentService(rec);
+        var original = rec.getGraphPlan("item");
+        var users = rec.getGraphPlan("user");
+        var next = service.fork();
+        next.activate("default", com.openrec.graph.RecTemplate.toGraphConfig(), "v2", "checksum");
+        var validated = next.plan("item", "default");
+        Assert.assertNotSame(original, validated);
+        Assert.assertSame(original, rec.getGraphPlan("item"));
+        var inFlight = service.decide(new RecommendReq(), "before");
+        service.commit(next);
+        Assert.assertSame(original, inFlight.plan());
+        Assert.assertSame(validated, rec.getGraphPlan("item"));
+        Assert.assertSame(users, rec.getGraphPlan("user"));
+        var invalid = com.openrec.graph.RecTemplate.toGraphConfig();
+        invalid.getEdges().clear();
+        Assert.assertThrows(IllegalArgumentException.class,
+            () -> service.activate("default", invalid, "v3", "invalid"));
+        Assert.assertSame(validated, service.decide(new RecommendReq(), "after").plan());
+        Assert.assertSame(validated, rec.getGraphPlan("item"));
+    }
+
+    @Test
     public void routesByExtensibleParamAndFallsBackToDefault() {
         RecService recService = new RecService();
         AbExperimentService service = new AbExperimentService(recService);

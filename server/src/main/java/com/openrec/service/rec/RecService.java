@@ -1,8 +1,10 @@
 package com.openrec.service.rec;
 
-import java.util.List;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -10,32 +12,31 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import com.openrec.aop.TimeCost;
 import com.openrec.ab.ServingDecision;
-import com.openrec.proto.biz.recommend.RecommendationContext;
+import com.openrec.aop.TimeCost;
 import com.openrec.graph.GraphConfig;
 import com.openrec.graph.GraphEngine;
 import com.openrec.graph.GraphPlan;
+import com.openrec.graph.RecParams;
 import com.openrec.graph.RecTemplate;
-import com.openrec.graph.node.NodeRegistry;
-import com.openrec.graph.node.ReflectiveNodeFactory;
-import com.openrec.graph.node.NodeStatus;
-import com.openrec.graph.node.AbstractRecallNode;
-import com.openrec.graph.config.RecallConfig;
 import com.openrec.graph.config.NodeConfig;
+import com.openrec.graph.config.RecallConfig;
+import com.openrec.graph.node.AbstractRecallNode;
+import com.openrec.graph.node.NodeRegistry;
+import com.openrec.graph.node.NodeStatus;
+import com.openrec.graph.node.ReflectiveNodeFactory;
 import com.openrec.graph.trace.GraphTraceContext;
 import com.openrec.graph.trace.GraphTraceObserver;
+import com.openrec.proto.biz.recommend.RecallDiagnostic;
 import com.openrec.proto.biz.recommend.RecommendReq;
 import com.openrec.proto.biz.recommend.RecommendRes;
-import com.openrec.proto.biz.recommend.RecallDiagnostic;
+import com.openrec.proto.biz.recommend.RecommendationContext;
 import com.openrec.proto.model.ScoreResult;
 import com.openrec.service.redis.RedisService;
 
 @Service
 public class RecService {
 
-    private final AtomicReference<GraphConfig> itemGraphConfig;
-    private final AtomicReference<GraphConfig> userGraphConfig;
     private final AtomicReference<GraphPlan> itemGraphPlan;
     private final AtomicReference<GraphPlan> userGraphPlan;
     private final NodeRegistry nodeRegistry;
@@ -63,16 +64,13 @@ public class RecService {
         GraphTraceObserver graphTraceObserver) {
         this.nodeRegistry = nodeRegistry;
         this.graphTraceObserver = graphTraceObserver;
-        this.itemGraphConfig = new AtomicReference<>(RecTemplate.toGraphConfig(itemGraphFile));
-        this.userGraphConfig = new AtomicReference<>(RecTemplate.toGraphConfig(userGraphFile));
-        this.itemGraphPlan = new AtomicReference<>(compileGraph(itemGraphConfig.get()));
-        this.userGraphPlan = new AtomicReference<>(compileGraph(userGraphConfig.get()));
+        this.itemGraphPlan = new AtomicReference<>(compileGraph(RecTemplate.toGraphConfig(itemGraphFile)));
+        this.userGraphPlan = new AtomicReference<>(compileGraph(RecTemplate.toGraphConfig(userGraphFile)));
     }
 
     @TimeCost
     public RecommendRes execute(RecommendReq recommendReq) {
-        return execute(recommendReq,
-            RecommendReq.TARGET_USER.equals(recommendReq.getTargetType()) ? userGraphPlan.get() : itemGraphPlan.get());
+        return execute(recommendReq, getGraphPlan(recommendReq.getTargetType()));
     }
 
     public RecommendRes execute(RecommendReq recommendReq, GraphPlan selectedGraphPlan) {
@@ -107,12 +105,8 @@ public class RecService {
         boolean warmup, long deadlineMillis, long nodeTimeoutFloorMillis, RecommendationContext context) {
         RecommendRes recommendRes = new RecommendRes();
         GraphEngine graphEngine = GraphEngine.getSessionGraphEngine(traceContext, graphTraceObserver);
-        graphEngine.prepare(recommendReq);
+        RecParams.bind(graphEngine, recommendReq, context != null && "preview".equals(context.getSource()));
         graphEngine.setWarmup(warmup);
-        if (recommendReq != null && recommendReq.getParams() != null) {
-            recommendReq.getParams().forEach(graphEngine::addParam);
-        }
-        graphEngine.addParam("_openrecPreview", context != null && "preview".equals(context.getSource()));
         graphEngine.execGraph(selectedGraphPlan, deadlineMillis, nodeTimeoutFloorMillis);
         List<ScoreResult> results = graphEngine.getResult();
         if (results == null) {
@@ -143,12 +137,14 @@ public class RecService {
 
     private List<RecallDiagnostic> recallDiagnostics(GraphPlan plan, GraphEngine engine) {
         List<RecallDiagnostic> diagnostics = new ArrayList<>();
+        var statuses = engine.getNodeStatuses();
         for (NodeConfig<?> node : plan.getConfig().getNodes()) {
             if (!(node.getContent() instanceof RecallConfig recall)) {
                 continue;
             }
-            NodeStatus status = engine.getNodeStatuses().get(node.getName());
-            Object output = engine.getData(AbstractRecallNode.CHANNEL_PREFIX + recall.getRecallType());
+            NodeStatus status = statuses.get(node.getName());
+            Object output =
+                engine.getNodeData(node.getName(), AbstractRecallNode.CHANNEL_PREFIX + recall.getRecallType());
             // Failed/timed-out executions must never be reported as successful recall supply.
             int count = node.isOpen() && status == NodeStatus.SUCCESS && output instanceof Collection<?>
                 ? ((Collection<?>)output).size() : 0;
@@ -159,22 +155,36 @@ public class RecService {
     }
 
     public void replaceGraphConfig(String targetType, GraphConfig newGraphConfig) {
-        GraphPlan newGraphPlan = compileGraph(newGraphConfig);
-        if (RecommendReq.TARGET_USER.equals(targetType)) {
-            userGraphConfig.set(newGraphConfig);
-            userGraphPlan.set(newGraphPlan);
-        } else {
-            itemGraphConfig.set(newGraphConfig);
-            itemGraphPlan.set(newGraphPlan);
-        }
+        replaceGraphPlan(targetType, compileGraph(newGraphConfig));
+    }
+
+    /** Publish the very same plan that passed validation and warmup, without recompiling it. */
+    public void replaceGraphPlan(String targetType, GraphPlan plan) {
+        (RecommendReq.TARGET_USER.equals(targetType) ? userGraphPlan : itemGraphPlan)
+            .set(java.util.Objects.requireNonNull(plan));
+    }
+
+    public GraphPlan getGraphPlan(String targetType) {
+        return (RecommendReq.TARGET_USER.equals(targetType) ? userGraphPlan : itemGraphPlan).get();
     }
 
     public GraphPlan compileGraph(GraphConfig graphConfig) {
-        return GraphPlan.compile(graphConfig, nodeRegistry);
+        GraphPlan plan = GraphPlan.compile(graphConfig, nodeRegistry);
+        // Attribution and diagnostics identify channels by name, including disconnected producers.
+        Map<String, String> channels = new HashMap<>();
+        for (NodeConfig<?> node : graphConfig.getNodes()) {
+            if (node.getContent() instanceof RecallConfig recall && recall.getRecallType() != null) {
+                String previous = channels.putIfAbsent(recall.getRecallType(), node.getName());
+                if (previous != null)
+                    throw new IllegalArgumentException("duplicate recallType " + recall.getRecallType() + " on "
+                        + previous + " and " + node.getName());
+            }
+        }
+        return plan;
     }
 
     public GraphConfig getGraphConfig(String targetType) {
-        return RecommendReq.TARGET_USER.equals(targetType) ? userGraphConfig.get() : itemGraphConfig.get();
+        return getGraphPlan(targetType).getConfig();
     }
 
     public GraphConfig getGraphConfig() {

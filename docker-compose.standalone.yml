@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     cpuset: "${OPENREC_STANDALONE_CPUSET:-}"
     environment:
-      OPENREC_RUNTIME_JDBC: jdbc:sqlite:/var/lib/rec-server/runtime.db
+      OPENREC_RUNTIME_JDBC: ${OPENREC_RUNTIME_JDBC-jdbc:sqlite:/var/lib/rec-server/runtime.db}
       OPENREC_REPLAY_EPOCH_SECONDS: "${OPENREC_REPLAY_EPOCH_SECONDS:-}"
       JAVA_TOOL_OPTIONS: ${REC_SERVER_JAVA_TOOL_OPTIONS:--XX:MaxGCPauseMillis=40}
       OPENREC_NODE_LOG_LEVEL: "${OPENREC_NODE_LOG_LEVEL:-WARN}"

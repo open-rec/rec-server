@@ -10,6 +10,7 @@ Entry point: `com.openrec.RecServer`. Default port: `13579`. Runtime: Java 21 / 
 
 | Package | Responsibility |
 |---|---|
+| `ab` | Runtime registry, experiment routing, snapshot coordination and outcome tracking |
 | `controller` | Recommend, push, query, operation, health, and serving-graph APIs |
 | `graph/node` | Recall, filter, combine, rank, operation, and collector nodes |
 | `graph/config` | Typed node configuration deserialized from item/user graph JSON |
@@ -35,7 +36,7 @@ The default item graph configures eight recall strategies (some require request-
 | `content_i2i` | `I2iNode` | trigger item to content-similar candidates |
 | `user_cf_u2i` | `U2iNode` | user to collaborative-filter candidates |
 | `item_seq_emb` | `EmbeddingNode` | trigger sequence vector to nearest items |
-| `query_qwen_emb` | `QueryEmbeddingNode` | supplied vector or online `params.query` embedding to nearest items |
+| `query_title_emb` | `QueryEmbeddingNode` | supplied vector or online `params.query` embedding to nearest items |
 | `item_search` | `SearchNode` | request text to BM25 matches in the active item-search index |
 | `hot` | `HotNode` | scene to popular items |
 | `new` | `NewNode` | scene to recent items |
@@ -43,17 +44,14 @@ The default item graph configures eight recall strategies (some require request-
 Recall configs separate strategy identity from storage routing:
 
 - `recallType` names the logical channel and dynamic context key.
-- `tableName` selects the Redis key namespace or Elasticsearch alias/index family.
+- `tableName` selects the Elasticsearch alias or index family.
 - `name` identifies the graph node and currently matches `recallType` for recall nodes.
 
-The default user graph is separate: `user_cf_u2u`, `content_u2u`, and the ALS-backed
-`user_als_u2u` feed `combine`, then the User Rank model scores candidate users. It deliberately has
-no hot/new channels.
+The default user graph combines `user_cf_u2u`, `content_u2u`, `user_als_u2u` and `user_search`.
+When ranking is enabled, the User Rank model scores candidate users.
 
-Recall nodes publish `recall:<recallType>` dynamically. Fixed annotation exports remain for older
-graphs, while the default `CombineNode.recallTypes` configuration consumes dynamic channels. This
-allows several instances of the same node class to coexist without overwriting the data actually
-used by the current graph.
+Each entry in `combine.content.recallTypes` binds to a distinct upstream output at compile time.
+See [recall configuration and compatibility](../docs/recall.md) for channel rules.
 
 ## Runtime conventions
 
@@ -97,8 +95,8 @@ Build from the repository root, then launch with the desired profile:
 
 ```shell
 mvn clean package -DskipTests
-java -Dopenrec.operation.plugin="$PWD/contrib/target/rec-contrib-0.2.6.jar" \
-  -jar server/target/rec-server-0.2.6.jar \
+java -Dopenrec.operation.plugin="$PWD/contrib/target/rec-contrib-0.2.7.jar" \
+  -jar server/target/rec-server-0.2.7.jar \
   --spring.profiles.active=standalone
 ```
 

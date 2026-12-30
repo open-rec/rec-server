@@ -4,14 +4,17 @@ import static com.openrec.graph.RecParams.SCENE;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+
+import org.springframework.beans.factory.annotation.Autowired;
 
 import com.google.common.collect.Lists;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import com.openrec.graph.GraphContext;
 import com.openrec.graph.RequestTrigger;
 import com.openrec.graph.config.NodeConfig;
 import com.openrec.graph.config.SearchConfig;
+import com.openrec.graph.data.DataKey;
 import com.openrec.graph.node.AbstractRecallNode;
 import com.openrec.graph.tools.anno.Export;
 import com.openrec.proto.model.ScoreResult;
@@ -36,6 +39,11 @@ public class SearchNode extends AbstractRecallNode<SearchConfig> {
 
     protected String entityField() {
         return "item";
+    }
+
+    @Override
+    public Set<DataKey<?>> optionalInputs() {
+        return Set.of(RequestTrigger.INPUT);
     }
 
     @Override

@@ -16,7 +16,7 @@ import com.openrec.contrib.operation.OperationRule;
 public class OperationRuleManager {
 
     private static final String JAR_FILE = System.getProperty("openrec.operation.plugin",
-        System.getProperty("user.dir") + File.separator + "plugins/rec-contrib-0.2.6.jar");
+        System.getProperty("user.dir") + File.separator + "plugins/rec-contrib-0.2.7.jar");
     private static final String PLUGIN_ID = "contrib-plugins";
 
     private static PluginManager pluginManager;
